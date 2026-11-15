@@ -3,7 +3,7 @@
 // role-routing file at slp-runtime/state/role-routing.json, the
 // get/set-role-routing RPCs, routing-driven provider/profile generation,
 // rebind removal of non-chosen combos, the dependent-reference guard, and
-// the absent/legacy → all-fifteen backward-compatibility decision.
+// the absent/legacy → all-current-provider backward-compatibility decision.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createManager } from '../plugin/server/manager.ts';
 import { createStateStore } from '../plugin/server/state-store.ts';
+import { FAMILY_IDS } from '../plugin/shared/runtime/families.ts';
 import {
   OWNED_IDS,
   activateInput,
@@ -47,10 +48,10 @@ const setRouting = (store, home, supervisor, lead) =>
 const getRouting = (store, home) =>
   store.getRoleRouting({ schemaVersion: 1, target: targetOf(home) });
 
-// The six generated ids under a routing: chosen supervisor + chosen lead
-// combos plus all four pool-driven peers — nothing else.
+// The generated ids under a routing: chosen supervisor + chosen lead
+// combos plus every pool-driven peer — nothing else.
 const generatedIds = (supFamily, leadFamily) =>
-  [`slp-${supFamily}-supervisor`, `slp-${leadFamily}-lead`, 'slp-codex-peer', 'slp-pi-peer', 'slp-devin-peer', 'slp-claude-peer', 'slp-opencode-peer', 'slp-antigravity-peer'].sort();
+  [`slp-${supFamily}-supervisor`, `slp-${leadFamily}-lead`, ...FAMILY_IDS.map(family => `slp-${family}-peer`)].sort();
 const absentIds = (supFamily, leadFamily) =>
   OWNED_IDS.filter(id => !generatedIds(supFamily, leadFamily).includes(id));
 
@@ -64,7 +65,7 @@ test('role-routing file round-trips through get/set before any activation', asyn
   const store = createStateStore();
   const file = routingPath(home);
 
-  // Unset → null (the legacy all-fifteen generation applies).
+  // Unset → null (the legacy all-current-provider generation applies).
   assert.equal(existsSync(file), false);
   assert.deepEqual(await getRouting(store, home), { schemaVersion: 1, routing: null });
 
@@ -121,10 +122,10 @@ test('set-role-routing rejects malformed input and unknown keys', async t => {
 });
 
 // ---------------------------------------------------------------------------
-// Backward compatibility: absent/legacy routing → v1 all-fifteen generation
+// Backward compatibility: absent/legacy routing → all-current-provider generation
 // ---------------------------------------------------------------------------
 
-test('malformed or legacy-version routing file degrades to all-fifteen generation', async t => {
+test('malformed or legacy-version routing file degrades to all-current-provider generation', async t => {
   const home = makeHome(t);
   const binaries = makeBinaries(t);
   const daemon = await makeDaemon(t, home);
@@ -140,7 +141,7 @@ test('malformed or legacy-version routing file degrades to all-fifteen generatio
   const act = await manager.activate(activateInput(home, deps.payload, randomUUID()), daemon);
   const done = await waitTerminal(manager, home, act.operation.operationId, daemon);
   assert.equal(done.state, 'ACTIVE');
-  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 18, 'legacy routing keeps v1 generation');
+  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 21, 'legacy routing keeps current generation');
 });
 
 // ---------------------------------------------------------------------------
@@ -346,10 +347,10 @@ test('routing change on an existing binding removes non-chosen providers and rep
   const manager = createManager(deps);
   const store = createStateStore();
 
-  // Legacy all-fifteen binding first.
+  // Legacy all-current-provider binding first.
   const first = await manager.activate(activateInput(home, deps.payload, randomUUID()), daemon);
   await waitTerminal(manager, home, first.operation.operationId, daemon);
-  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 18);
+  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 21);
 
   // Route supervisor → devin, lead → pi; re-activate the same candidate.
   await setRouting(store, home, { family: 'devin', model: 'swe-2-high' }, { family: 'pi' });
@@ -433,7 +434,7 @@ test('deactivation under a settings-driven binding still removes every owned id'
   await setRouting(store, home, { family: 'pi' }, { family: 'devin' });
   const act = await manager.activate(activateInput(home, deps.payload, randomUUID()), daemon);
   const doneAct = await waitTerminal(manager, home, act.operation.operationId, daemon);
-  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 8);
+  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 9);
 
   const deact = await manager.deactivate(
     deactivateInput(home, randomUUID(), doneAct.binding.bindingSha256),

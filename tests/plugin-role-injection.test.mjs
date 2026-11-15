@@ -17,13 +17,13 @@ import { desiredProviderEntries } from '../plugin/server/config-transaction.ts';
 import { createMaterializer } from '../plugin/server/materializer.ts';
 import { embeddedPayload } from '../plugin/server/generated/runtime-payload.ts';
 import { OperationConflict } from '../plugin/shared/contracts.ts';
-import { FAMILY_LABEL } from '../plugin/shared/runtime/families.ts';
+import { FAMILY_LABEL, PROVIDER_EXTENDS } from '../plugin/shared/runtime/families.ts';
 import { identity, install } from '../plugin/server/runtime/cli/package.ts';
 import { roleBundle } from '../plugin/server/runtime/cli/role-bundle.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const GATE = join(root, 'bin', 'slp-gate.mjs');
-const HOOK_FAMILIES = ['codex', 'pi', 'claude', 'antigravity'];
+const HOOK_FAMILIES = ['codex', 'omniroute', 'pi', 'claude', 'antigravity'];
 const ALL_FAMILIES = [...HOOK_FAMILIES, 'devin', 'opencode'];
 const ROLES = ['supervisor', 'lead', 'peer'];
 const HOOK_IDS = HOOK_FAMILIES.flatMap(f => ROLES.map(r => `slp-${f}-${r}`));
@@ -219,6 +219,38 @@ test('session_open without the desk seam stays synchronous and byte-identical (R
   const out = injection.sessionOpen(openReq('slp-codex-peer'));
   assert.equal(typeof out?.then, 'undefined', 'no seam → the hook stays synchronous');
   assert.ok(out.env.SLP_SESSION_OPEN_GRANT);
+});
+
+test('session_open overlays OmniRoute credentials only for OmniRoute providers', t => {
+  const calls = [];
+  const { injection, fixture } = makeInjection(t, {
+    deps: {
+      familySessionEnv: (family, daemonHome) => {
+        calls.push({ family, daemonHome });
+        return { OPENAI_BASE_URL: 'https://omniroute.ai/v1', OPENAI_API_KEY: 'secret-key' };
+      },
+    },
+  });
+  const omni = injection.sessionOpen(openReq('slp-omniroute-lead'));
+  assert.equal(omni.env.OPENAI_BASE_URL, 'https://omniroute.ai/v1');
+  assert.equal(omni.env.OPENAI_API_KEY, 'secret-key');
+  assert.ok(omni.env.SLP_SESSION_OPEN_GRANT);
+  assert.deepEqual(calls, [{ family: 'omniroute', daemonHome: fixture.home }]);
+  const codex = injection.sessionOpen(openReq('slp-codex-lead'));
+  assert.equal(codex.env.OPENAI_API_KEY, undefined);
+  assert.equal(calls.length, 1);
+});
+
+test('session_open fails closed when OmniRoute has no active binding or credential env', t => {
+  const noBinding = makeInjection(t, {
+    binding: null,
+    deps: { familySessionEnv: () => ({ OPENAI_API_KEY: 'must-not-be-used' }) },
+  }).injection;
+  assert.throws(() => noBinding.sessionOpen(openReq('slp-omniroute-peer')), /no active binding/);
+  const unavailable = makeInjection(t, {
+    deps: { familySessionEnv: () => { throw new Error('private API key is required'); } },
+  }).injection;
+  assert.throws(() => unavailable.sessionOpen(openReq('slp-omniroute-peer')), /private API key is required/);
 });
 
 test('agent.create: C10 exact-only — the devin output is the original request plus exactly env.SLP_DESK_HANDLE', async t => {
@@ -711,7 +743,7 @@ test('thin aliases: every entry gets a single-element launcher argv0; hook env a
   );
   const resolution = { node: { path: '/opt/node/bin/node', version: '24.0.0' }, binaries };
   const entries = desiredProviderEntries(launchSet, resolution, f.candidate, f.home, null);
-  assert.equal(Object.keys(entries).length, 18);
+  assert.equal(Object.keys(entries).length, 21);
   for (const id of OWNED_IDS) {
     const family = id.split('-')[1];
     const entry = entries[id];
@@ -735,7 +767,7 @@ test('thin aliases: every entry gets a single-element launcher argv0; hook env a
       assert.equal(entry.env.SLP_FAMILY_BIN, undefined);
       continue;
     }
-    assert.equal(entry.extends, family === 'antigravity' ? undefined : family);
+    assert.equal(entry.extends, family === 'antigravity' ? undefined : PROVIDER_EXTENDS[family]);
     assert.equal(entry.env.SLP_FAMILY_BIN, `/opt/bin/${family}`);
   }
   // An unavailable hook-family binary disables the alias; the gate env keeps

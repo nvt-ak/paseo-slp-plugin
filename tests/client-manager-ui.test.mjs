@@ -209,6 +209,95 @@ async function acknowledge(rig) {
   }
 }
 
+test('refreshing OmniRoute models republishes every profile catalog immediately', async t => {
+  let models = [];
+  const rig = await managerRig(t, { params: { section: 'omniroute' } }, {
+    'get-role-routing': async () => ({ routing: {
+      schemaVersion: 1,
+      supervisor: { family: 'omniroute' },
+      lead: { family: 'omniroute' },
+    } }),
+    'get-omniroute': async () => ({ schemaVersion: 1, omniRoute: {
+      configured: true, baseUrl: 'http://localhost:20128/v1', models: [],
+      hasKey: true, keyPermissionsOk: true, sha256: A, error: null,
+    } }),
+    'refresh-omniroute-models': async () => {
+      models = [{ id: 'route/model', label: 'Route model' }];
+      return { schemaVersion: 1, omniRoute: {
+        configured: true, baseUrl: 'http://localhost:20128/v1', models,
+        hasKey: true, keyPermissionsOk: true, sha256: B, error: null,
+      }, latencyMs: 7 };
+    },
+    catalog: async input => ({ schemaVersion: 1, models: input.family === 'omniroute' ? models : [],
+      modes: [], features: [], error: null }),
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  const before = rig.calls.length;
+  const omni = () => rig.renderer.root.findAll(node => node.type.name === 'OmniRouteCard')[0].props.omni;
+  await act(async () => omni().refresh());
+  const refreshedRoles = rig.calls.slice(before)
+    .filter(call => call.name === 'catalog' && call.input.family === 'omniroute')
+    .map(call => call.input.role).sort();
+  assert.deepEqual(refreshedRoles, ['lead', 'peer', 'supervisor']);
+  const catalogs = rig.renderer.root.findAll(node => node.type.name === 'RoutingCard')[0].props.catalogs;
+  assert.deepEqual(catalogs['omniroute|supervisor'].models, models);
+  assert.deepEqual(catalogs['omniroute|lead'].models, models);
+  assert.match(omni().result, /Loaded 1 models/);
+});
+
+test('stored OmniRoute key stays visibly inactive until the default endpoint is saved', async t => {
+  const rig = await managerRig(t, { params: { section: 'omniroute' } }, {
+    'get-omniroute': async () => ({ schemaVersion: 1, omniRoute: {
+      configured: false, baseUrl: 'http://localhost:20128/v1', models: [],
+      hasKey: true, keyPermissionsOk: true, sha256: null, error: null,
+    } }),
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+
+  const card = rig.renderer.root.findAll(node => node.type.name === 'OmniRouteCard')[0];
+  const copy = card.findAll(node => node.type === 'Text').flatMap(node => node.children).join(' ');
+  assert.match(copy, /Stored · not active/);
+  assert.match(copy, /sessions will not use it until you save the endpoint below/);
+  assert.match(copy, /Waiting for setup/);
+  const save = card.findAll(node => node.props.label === 'Save endpoint')[0];
+  assert.equal(save.props.disabled, false);
+});
+
+test('every provider family keeps the catalog model picker when discovery returns no models', async t => {
+  const rig = await managerRig(t, { params: { section: 'profiles' } }, {
+    catalog: async () => ({ schemaVersion: 1, models: [], modes: [], features: [], error: null }),
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+
+  const card = () => rig.renderer.root.findAll(node => node.type.name === 'RoutingCard')[0];
+  for (const family of FAMILY_IDS) {
+    await act(async () => {
+      rig.routing().setFamily('supervisor')(family);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const modelPickers = card().findAll(node => node.type.name === 'OptionPicker' && node.props.label === 'Model');
+    assert.equal(modelPickers.length, 2, `${family} should use the same model picker for both roles`);
+    assert.deepEqual(modelPickers[0].props.options, [], `${family} keeps manual entry inside an empty catalog picker`);
+  }
+});
+
+test('wide Manager uses a grouped navigation rail, compact host context and a header for every tab', async t => {
+  const rig = await managerRig(t, { layout: { compact: false, platform: 'web' } }, {}, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  const rail = rig.renderer.root.findByProps({ accessibilityLabel: 'Manager sections' });
+  assert.equal(rail.props.style.width, 196);
+  for (const group of ['Workspace', 'Providers', 'Automation', 'Preferences', 'System']) {
+    assert.ok(rail.findAll(node => node.type === 'Text' && node.children.includes(group)).length > 0, group);
+  }
+  const context = rig.renderer.root.findAll(node => node.type.name === 'ContextBar')[0];
+  assert.equal(context.props.host, 'Fixture host');
+  assert.equal(context.props.home, '/a');
+  const headers = rig.renderer.root.findAll(node => node.type.name === 'PageHeader');
+  assert.deepEqual(headers.map(node => node.props.title),
+    ['Overview', 'Profiles', 'Peer pool', 'Custom', 'Language', 'Routing / Jev', 'Supervision', 'Maintenance']);
+  assert.equal(rig.renderer.root.findAll(node => node.props.title === 'Inspect selected host').length, 0);
+});
+
 for (const family of FAMILY_IDS) {
   test(`fresh install prefills sole available ${family} profiles and catalogs without activation`, async t => {
     const rig = await managerRig(t);
@@ -524,6 +613,7 @@ test('all manager sections and binding retain completed reads on reopen while fr
     'get-role-routing': { routing: { schemaVersion: 1, supervisor: { family: 'codex', model: 'fixture-model', modeId: 'full-access', thinkingOptionId: 'high' }, lead: { family: 'codex', model: 'fixture-model' } } },
     'get-peer-pool': { pool: { version: 1, policy: 'Remember this pool', options: [], quotaFallback: { enabled: false, optionId: null } }, sha256: A, error: null, legacy: null, legacyError: null },
     'get-jev': { jev: { configured: true, enabled: true, capabilities: { routing: false, supervision: false }, provider: { kind: 'openrouter', model: 'saved-model', baseUrl: 'https://example.invalid' }, sha256: A, error: null } },
+    'get-omniroute': { schemaVersion: 1, omniRoute: { configured: true, baseUrl: 'https://omniroute.ai/v1', models: [{ id: 'route/model', label: 'Route model' }], hasKey: true, keyPermissionsOk: true, sha256: A, error: null } },
     'get-supervision': { schemaVersion: 2, config: null, sha256: A, observations: [], gates: {}, unverified: [], migration: null, diagnostics: { droppedEvents: 0, reasons: [] }, error: null }, catalog: metadata,
   };
   mod.paseoState.current = { agents: { list: async () => ({ entries: [] }) }, rpc: (contract, input) => {

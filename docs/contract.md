@@ -193,7 +193,7 @@ once dependent sessions have ended. [Operations](operations.md) owns the full
 activation, reconciliation, removal and migration procedure.
 
 Persisted plugin journals/launch manifests admit exact legacy4/legacy12,
-legacy5/legacy15 and current6/current18 domains. Standalone receipts separately retain the exact
+legacy5/legacy15, previous6/previous18 and current7/current21 domains. Standalone receipts separately retain the exact
 Codex3 + three-profile format. Antigravity requires manager-owned native
 registrations; standalone generation retains its five independent families.
 Old fields and digests remain unchanged; missing

@@ -475,6 +475,54 @@ export const TestJevOutput = z.object({
   detail: z.string().max(512).nullable(),
   latencyMs: z.number().nonnegative(),
 }).strict();
+
+// OmniRoute is a first-class SLP family backed by the Codex transport. Its
+// endpoint and discovered model catalog are ordinary plugin state; the bearer
+// key is stored separately and is represented on the wire only by `hasKey`.
+const omniRouteBaseUrl = z.string().min(1).max(512).refine(value => {
+  try {
+    const url = new URL(value);
+    const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+    return (url.protocol === "https:" || (url.protocol === "http:" && loopback))
+      && url.username === "" && url.password === ""
+      && url.search === "" && url.hash === ""
+      && url.pathname.replace(/\/+$/, "").endsWith("/v1");
+  } catch { return false; }
+}, "must be an HTTPS URL ending in /v1 (HTTP is allowed only for loopback)");
+export const OmniRouteModel = z.object({
+  id: z.string().trim().min(1).max(512),
+  label: z.string().trim().min(1).max(512),
+}).strict();
+export const OmniRouteConfig = z.object({
+  schemaVersion: z.literal(1),
+  baseUrl: omniRouteBaseUrl,
+  models: z.array(OmniRouteModel).max(2048),
+}).strict();
+export const OmniRouteView = z.object({
+  configured: z.boolean(),
+  baseUrl: omniRouteBaseUrl.nullable(),
+  models: z.array(OmniRouteModel),
+  hasKey: z.boolean(),
+  keyPermissionsOk: z.boolean().nullable(),
+  sha256: Sha.nullable(),
+  error: z.string().nullable(),
+}).strict();
+export const GetOmniRouteInput = z.object({ schemaVersion: z.literal(1), target: Target }).strict();
+export const GetOmniRouteOutput = z.object({ schemaVersion: z.literal(1), omniRoute: OmniRouteView }).strict();
+export const SetOmniRouteInput = z.object({
+  schemaVersion: z.literal(1), target: Target, omniRoute: OmniRouteConfig, expectedSha256: Sha.nullable(),
+}).strict();
+export const SetOmniRouteOutput = GetOmniRouteOutput;
+export const SetOmniRouteKeyInput = z.object({
+  schemaVersion: z.literal(1), target: Target, key: z.string().trim().min(1).max(2048).nullable(),
+}).strict();
+export const SetOmniRouteKeyOutput = z.object({ schemaVersion: z.literal(1), hasKey: z.boolean() }).strict();
+export const RefreshOmniRouteModelsInput = z.object({
+  schemaVersion: z.literal(1), target: Target, expectedSha256: Sha,
+}).strict();
+export const RefreshOmniRouteModelsOutput = z.object({
+  schemaVersion: z.literal(1), omniRoute: OmniRouteView, latencyMs: z.number().nonnegative(),
+}).strict();
 export const LocalTargetInput = z.object({
   schemaVersion: z.literal(1),
 }).strict();
@@ -592,6 +640,10 @@ export const getJev = defineRpc({ name: "get-jev", input: GetJevInput, output: G
 export const setJev = defineRpc({ name: "set-jev", input: SetJevInput, output: SetJevOutput });
 export const setJevKey = defineRpc({ name: "set-jev-key", input: SetJevKeyInput, output: SetJevKeyOutput });
 export const testJev = defineRpc({ name: "test-jev", input: TestJevInput, output: TestJevOutput });
+export const getOmniRoute = defineRpc({ name: "get-omniroute", input: GetOmniRouteInput, output: GetOmniRouteOutput });
+export const setOmniRoute = defineRpc({ name: "set-omniroute", input: SetOmniRouteInput, output: SetOmniRouteOutput });
+export const setOmniRouteKey = defineRpc({ name: "set-omniroute-key", input: SetOmniRouteKeyInput, output: SetOmniRouteKeyOutput });
+export const refreshOmniRouteModels = defineRpc({ name: "refresh-omniroute-models", input: RefreshOmniRouteModelsInput, output: RefreshOmniRouteModelsOutput });
 
 // ---------------------------------------------------------------------------
 // Receipt / operation-intent journal schemas (server-internal; the client
@@ -660,7 +712,7 @@ export const Projection = z.object({
   injectIntoAgents: Presence(z.boolean()),
 }).strict().superRefine((projection, ctx) => {
   if (persistedProviderIds(Object.keys(projection.providers)) === null) {
-    ctx.addIssue({ code: "custom", path: ["providers"], message: "projection requires exact legacy12, legacy15 or current18 provider keys" });
+    ctx.addIssue({ code: "custom", path: ["providers"], message: "projection requires exact legacy12, legacy15, previous18 or current21 provider keys" });
   }
   for (const [id, presence] of Object.entries(projection.providers)) {
     if (!presence.present) continue;
@@ -694,14 +746,19 @@ export const Binding = z.object({
   launchSetSha256: Sha,
   launchManifestSha256: Sha,
   // Legacy bindings retain their exact launcher sets; current bindings
-  // record eighteen launchers: twelve gates and six ACP shims.
+  // record twenty-one launchers: fifteen gates and six ACP shims.
   // The launch manifest's launcherFamilies/gateFamilies fields
   // carry the per-file kind.
   launcherFiles: z.array(LauncherFile).min(1),
   node: z.object({ path: AbsolutePath, version: z.string().min(1) }).strict(),
   // No defaults: absence belongs to the historical domain and must stay
   // absent when old fields and their digests are verified.
-  binaries: z.object({ ...familyKeyed(Binary), opencode: Binary.optional(), antigravity: Binary.optional() }).strict(),
+  binaries: z.object({
+    ...familyKeyed(Binary),
+    opencode: Binary.optional(),
+    antigravity: Binary.optional(),
+    omniroute: Binary.optional(),
+  }).strict(),
   baseline: z.enum(["fresh", "adopted-observed"]),
   beforeActivation: Snapshot,
   mcpBefore: z.object({ enabled: FlagBefore, injectIntoAgents: FlagBefore }).strict(),
@@ -713,7 +770,7 @@ export const Binding = z.object({
   const families = persistedFamilyIds(Object.keys(binding.binaries));
   const ids = persistedProviderIds(Object.keys(binding.owned.providers));
   if (families === null || ids === null || ids.length !== families.length * ROLES.length) {
-    ctx.addIssue({ code: "custom", path: ["binaries"], message: "binding binary/owned domains must both be exact legacy4/12, legacy5/15 or current6/18" });
+    ctx.addIssue({ code: "custom", path: ["binaries"], message: "binding binary/owned domains must both use the same admitted historical or current vocabulary" });
   }
   if (ids !== null && Object.keys(binding.beforeActivation.owned.providers).length > ids.length) {
     ctx.addIssue({ code: "custom", path: ["beforeActivation"], message: "a historical binding cannot have a newer baseline vocabulary" });
@@ -736,7 +793,7 @@ export const Plan = z.object({
   restoreInjectionTo: z.boolean().nullable(),
 }).strict().superRefine((plan, ctx) => {
   if (Object.keys(plan.before.owned.providers).length !== Object.keys(plan.afterOwned.providers).length) {
-    ctx.addIssue({ code: "custom", path: ["afterOwned"], message: "plan endpoints require one exact legacy12, legacy15 or current18 domain" });
+    ctx.addIssue({ code: "custom", path: ["afterOwned"], message: "plan endpoints require one exact legacy12, legacy15, previous18 or current21 domain" });
   }
   const size = Object.keys(plan.afterOwned.providers).length;
   if ((plan.nextBinding !== null && Object.keys(plan.nextBinding.owned.providers).length !== size)
@@ -838,6 +895,16 @@ export type SetJevKeyRequest = z.infer<typeof SetJevKeyInput>;
 export type SetJevKeyResult = z.infer<typeof SetJevKeyOutput>;
 export type TestJevRequest = z.infer<typeof TestJevInput>;
 export type TestJevResult = z.infer<typeof TestJevOutput>;
+export type OmniRouteConfigValue = z.infer<typeof OmniRouteConfig>;
+export type OmniRouteViewValue = z.infer<typeof OmniRouteView>;
+export type GetOmniRouteRequest = z.infer<typeof GetOmniRouteInput>;
+export type GetOmniRouteResult = z.infer<typeof GetOmniRouteOutput>;
+export type SetOmniRouteRequest = z.infer<typeof SetOmniRouteInput>;
+export type SetOmniRouteResult = z.infer<typeof SetOmniRouteOutput>;
+export type SetOmniRouteKeyRequest = z.infer<typeof SetOmniRouteKeyInput>;
+export type SetOmniRouteKeyResult = z.infer<typeof SetOmniRouteKeyOutput>;
+export type RefreshOmniRouteModelsRequest = z.infer<typeof RefreshOmniRouteModelsInput>;
+export type RefreshOmniRouteModelsResult = z.infer<typeof RefreshOmniRouteModelsOutput>;
 export type StartResult = z.infer<typeof StartOutput>;
 export type StatusResult = z.infer<typeof StatusOutput>;
 export type BindingViewValue = z.infer<typeof BindingView>;

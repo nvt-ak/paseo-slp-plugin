@@ -89,6 +89,10 @@ export interface RoleInjectionDeps {
   importModule?: (specifier: string) => Promise<RoleBundleModule>;
   /** Grant-token derivation seam for tests; must return a non-empty token. */
   grantToken?: (request: { agentId: string; reason: string }) => string;
+  /** Optional family-specific launch environment. Production uses this for
+   * OmniRoute's write-only credential and endpoint. It runs only after the
+   * active binding is resolved and may throw to fail the managed open closed. */
+  familySessionEnv?: (family: FamilyId, daemonHome: string) => Record<string, string> | undefined;
   /** P2-c desk seams — both optional and asynchronous; absent means the
    *  pre-P2-c behavior byte-for-byte for ordinary requests. Ordinary mint
    *  remains fail-open, but a reserved task create ticket is deliberately
@@ -347,10 +351,18 @@ export function createRoleInjection(deps: RoleInjectionDeps) {
       const overlay = () => {
         const owned = GRANT_PROVIDER_ID_RE.exec(request.provider);
         if (owned === null) return;
+        const family = owned[1] as FamilyId;
+        let familyEnv: Record<string, string> = {};
+        if (deps.familySessionEnv !== undefined && family === "omniroute") {
+          const binding = deps.readActiveBinding();
+          if (binding === null) throw new Error(`SLP session cannot open for provider ${request.provider}: no active binding`);
+          familyEnv = deps.familySessionEnv(family, binding.daemonHome) ?? {};
+        }
         return {
           ...request,
           env: {
             ...(request.env ?? {}),
+            ...familyEnv,
             SLP_SESSION_OPEN_GRANT: grantToken(request),
           },
         };

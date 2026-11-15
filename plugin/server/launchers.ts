@@ -3,14 +3,14 @@
 // A launch set lives at <stable-root>/launchers/<launch-set-sha256>/ and holds
 // launch.json plus executable POSIX launchers — one real argv[0] per provider
 // entry, in two kinds since Phase 2 (settings-driven-providers.md):
-// devin keeps the v1 shim+wrapper launcher; hook families (codex/pi/claude)
+// ACP families keep shim+wrapper launchers; hook families
 // get a trivial gate launcher that exports the frozen SLP_FAMILY_BIN and
 // execs the candidate's bin/slp-gate.mjs. Every argv[0] must answer the
 // host's bare `--version` probe — which runs with provider env entirely
 // absent — so a single shared candidate-level gate script cannot work (no
 // node path, no family binary); per-entry generated files are the only
 // shape that carries the frozen resolution into the probe. The manifest
-// keeps the full five-family resolution record because the shipped devin
+// keeps the full family resolution record because the shipped shim
 // shim validates the complete family/role sets before entering the wrapper
 // (verifyLaunchManifest stays generic — that is the documented choice).
 // `launchSetSha256` is the sha256 of the canonical launch.json bytes; the
@@ -133,7 +133,7 @@ function buildManifest(request: LaunchSetRequest): LaunchManifest {
       : { available: false, path: null, version: null };
   }
   if (persistedFamilyIds(Object.keys(request.binaries)) !== FAMILY_IDS) {
-    throw new OperationConflict("INVALID_REQUEST", "new launch sets require the exact current6 binary domain");
+    throw new OperationConflict("INVALID_REQUEST", "new launch sets require the exact current family binary domain");
   }
   const manifest: LaunchManifest = {
     schemaVersion: 1,
@@ -283,7 +283,7 @@ function parseManifest(bytes: Buffer): LaunchManifest {
   const historicalFamilies = Array.isArray(m.families) ? persistedFamilyIds(m.families) : null;
   const binaryFamilies = persistedFamilyIds(Object.keys(binaries));
   if (historicalFamilies === null || binaryFamilies === null || historicalFamilies.length !== binaryFamilies.length) {
-    fail("families/binaries must share exact legacy4, legacy5 or current6 domain");
+    fail("families/binaries must share an admitted exact historical or current domain");
   }
   for (const family of historicalFamilies) {
     const b = (binaries as Record<string, unknown>)[family] as BinaryResolution | undefined;

@@ -7,13 +7,14 @@ import { deliveryTimelineItem } from "./server/delivered-input.ts";
 import type { PluginServerContribution } from "@getpaseo/plugin/server";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { activate, reconcile, deactivate, status, localTarget, catalog, setLanguage, getRoleRouting, setRoleRouting, getPeerPool, setPeerPool, getJev, setJev, setJevKey, testJev } from "./shared/contracts.ts";
+import { activate, reconcile, deactivate, status, localTarget, catalog, setLanguage, getRoleRouting, setRoleRouting, getPeerPool, setPeerPool, getJev, setJev, setJevKey, testJev, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "./shared/contracts.ts";
 import { disableSupervisionNotifications, getSupervision, getSupervisionStatus, setSupervision } from "./shared/supervision.ts";
 import { enforcementStatus, enforcementRecoverLock, enforcementRuntimePin } from "./shared/enforcement.ts";
 import type { Manager } from "./shared/contracts.ts";
 import { loadCatalog } from "./server/provider-catalog.ts";
 import { createManager } from "./server/manager.ts";
 import { createJev } from "./server/jev.ts";
+import { createOmniRoute, mergeOmniRouteCatalog } from "./server/omniroute.ts";
 import { createStateStore } from "./server/state-store.ts";
 import { createSupervisionState } from "./server/supervision/state.ts";
 import { createSupervisionObserver, type SupervisionObserver } from "./server/supervision/observer.ts";
@@ -64,7 +65,17 @@ export default function contribute(server: Parameters<PluginServerContribution>[
     deskBridge.noteDispatch(paseo);
     return readWorkspaceWorkflow(input, paseo);
   });
-  server.handle(catalog, (input, { paseo }) => loadCatalog(input, paseo));
+  const omniRoute = createOmniRoute();
+  server.handle(catalog, async (input, { paseo }) => {
+    if (input.family !== "omniroute") return loadCatalog(input, paseo);
+    // Read mode/feature metadata from the actual managed Custom provider.
+    // Its model list is replaced below by endpoint discovery, but querying
+    // stock Codex here loses inherited modes whenever that stock entry is
+    // unavailable even though slp-omniroute-<role> itself is ready.
+    const base = await loadCatalog(input, paseo);
+    const custom = omniRoute.catalogModels(input.cwd);
+    return mergeOmniRouteCatalog(base, custom, input.modelPrefix);
+  });
   // Plugin-owned state files under slp-runtime/state — same class of
   // operation as jev: no journal, no mutex, no authority gate.
   const store = createStateStore();
@@ -80,6 +91,10 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   server.handle(setJev, input => jev.setJev(input));
   server.handle(setJevKey, input => jev.setJevKey(input));
   server.handle(testJev, input => jev.testJev(input));
+  server.handle(getOmniRoute, input => omniRoute.getOmniRoute(input));
+  server.handle(setOmniRoute, input => omniRoute.setOmniRoute(input));
+  server.handle(setOmniRouteKey, input => omniRoute.setOmniRouteKey(input));
+  server.handle(refreshOmniRouteModels, input => omniRoute.refreshModels(input));
   // Supervision config (spec supervision-integration.md §Configuration):
   // private supervision.json under the SERVED daemon home — the store binds
   // the state path to the home this process actually serves (PASEO_HOME env),
@@ -187,6 +202,7 @@ export default function contribute(server: Parameters<PluginServerContribution>[
     // session_open (env echo). Task-ticket validation fails closed at create.
     deskMint: deskSeat.deskMint,
     deskBind: deskSeat.deskBind,
+    familySessionEnv: (family, daemonHome) => family === "omniroute" ? omniRoute.sessionEnv(daemonHome) : undefined,
   });
   const offAgentCreate = server.before("agent.create", injection.agentCreate);
   const offSessionOpen = server.before("agent.session_open", injection.sessionOpen);

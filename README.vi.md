@@ -87,7 +87,7 @@ Lý do thiết kế nằm ở [docs/architecture.md](docs/architecture.md).
 
 | Plugin làm                                                                                   | Plugin từ chối                                                                     | Plugin không bao giờ                                             |
 | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Đăng ký tối đa 15 provider `slp-<family>-<role>` và hai profile **SLP Supervisor** / **SLP Lead** | Ghi đè provider hay profile không thuộc về nó (`COLLISION`)                    | Tạo agent khi cài đặt hoặc kích hoạt                             |
+| Đăng ký tối đa 21 provider `slp-<family>-<role>` và hai profile **SLP Supervisor** / **SLP Lead** | Ghi đè provider hay profile không thuộc về nó (`COLLISION`)                    | Tạo agent khi cài đặt hoặc kích hoạt                             |
 | Nạp hướng dẫn role cho từng seat lúc session bắt đầu, tách riêng với prompt công việc         | Đoán mò khi config bị đổi ngoài journal của nó (`RECOVERY_REQUIRED`)               | Chạy scheduler hay database agent riêng; Paseo vẫn là control plane |
 | Giữ Peer pool để Lead chọn runtime cho từng Peer                                             | Binding Peer ngoài pool khi chạy `prepare`                                         | Ghi routing catalog của repository                               |
 | Kiểm tra tham số khởi chạy offline (`prepare`), báo lỗi theo từng bước có tên                | Provider inventory chưa được xác minh hoặc không tương thích được đưa vào `prepare` | Chạy daemon giám sát; `monitor` là một lượt quét do bạn gọi       |
@@ -96,10 +96,16 @@ Lý do thiết kế nằm ở [docs/architecture.md](docs/architecture.md).
 | Hỗ trợ handoff owner có chuẩn bị và panel chỉ đọc trong workspace                            | Acknowledgment không khớp offer còn dùng được và revision pin hiện hành             | Chuyển quyền qua tin nhắn chat hay resource account               |
 | Cung cấp Jev routing và communication supervision tùy chọn                                   | Receipt routing Jev không qua được kiểm tra offline (hash, model, catalog)          | Bật dịch vụ ngoài khi bạn chưa cấu hình                            |
 
-Lựa chọn role đã lưu giới hạn provider Supervisor/Lead; cả năm provider Peer vẫn được chọn qua
+Lựa chọn role đã lưu giới hạn provider Supervisor/Lead; cả bảy provider Peer vẫn được chọn qua
 pool. Provider của CLI chưa có sẵn bị vô hiệu hóa. Kiểm tra pool áp dụng cho `prepare` và native task dispatch.
 Quy tắc role hướng dẫn cách agent làm việc; kiểm tra managed launch và desk áp dụng tại các
 interface tương ứng. Quyền truy cập repository và shell vẫn do Paseo cùng provider quyết định.
+
+Custom là một family chính thức dành cho endpoint tương thích OpenAI. Nhập
+endpoint `/v1` và API key dạng chỉ-ghi trong mục **Custom** của Manager, làm mới
+danh sách model, rồi chọn Custom cho role hoặc Peer. Key được giữ trong file
+state riêng có quyền `0600` và chỉ được inject khi session Custom mở. Bản cài
+hiện có vẫn giữ family ID nội bộ `omniroute` để tương thích.
 
 ## Các role
 

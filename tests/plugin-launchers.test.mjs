@@ -2,7 +2,7 @@
 // resolver probes (ordinary Node vs Electron, poisoned env/PATH, explicit
 // refusal, missing families), launch-set publish/verify integrity, shell
 // quoting, argv0-only --version, runtime tampering, grant/PASEO_AGENT_ID
-// non-selection, byte-exact role injection for all five families, and
+// non-selection, byte-exact role injection for every wrapper family, and
 // exit/signal/backpressure behavior through the real shim subprocess.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +32,7 @@ import { acpRolePrompt, claudeRolePrompt, injectRole, piRoleArgs } from '../plug
 import { FAMILY_EXECUTABLE } from '../plugin/shared/runtime/families.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const FAMILIES = ['codex', 'pi', 'devin', 'claude', 'opencode', 'antigravity'];
+const FAMILIES = ['codex', 'omniroute', 'pi', 'devin', 'claude', 'opencode', 'antigravity'];
 const ROLES = ['supervisor', 'lead', 'peer'];
 const sq = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 
@@ -408,7 +408,7 @@ test('resolver: Codex standalone releases follow the verified current handle on 
   });
 });
 
-test('resolver: stable PATH aliases follow updates for all five families', async t => {
+test('resolver: stable PATH aliases follow updates for every family entry', async t => {
   const { request } = resolveDeps(t);
   const dir = tmp(t);
   const node = join(dir, 'node');
@@ -416,30 +416,33 @@ test('resolver: stable PATH aliases follow updates for all five families', async
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   const handlers = { [node]: nodeOk.handle };
-  for (const family of FAMILIES) {
-    const oldPath = join(dir, family, 'v1', family);
-    const newPath = join(dir, family, 'v2', family);
-    mkdirSync(join(dir, family, 'v1'), { recursive: true });
-    mkdirSync(join(dir, family, 'v2'), { recursive: true });
+  const executables = [...new Set(FAMILIES.map(family => FAMILY_EXECUTABLE[family]))];
+  for (const executable of executables) {
+    const oldPath = join(dir, executable, 'v1', executable);
+    const newPath = join(dir, executable, 'v2', executable);
+    mkdirSync(join(dir, executable, 'v1'), { recursive: true });
+    mkdirSync(join(dir, executable, 'v2'), { recursive: true });
     mkExe(oldPath);
     mkExe(newPath);
-    const alias = join(bin, FAMILY_EXECUTABLE[family]);
+    const alias = join(bin, executable);
     symlinkSync(oldPath, alias);
-    handlers[alias] = () => versionOut(`${family} ${realpathSync(alias) === oldPath ? '2.0.24' : '2.0.25'}`);
+    handlers[alias] = () => versionOut(`${executable} ${realpathSync(alias) === oldPath ? '2.0.24' : '2.0.25'}`);
   }
   const resolver = createExecutableResolver({ run: fakeRun(handlers).run, env: { PATH: bin } });
   const before = await resolver.resolve({ ...request, nodePath: node });
   for (const family of FAMILIES) {
     assert.deepEqual(before.binaries[family], {
-      available: true, path: join(bin, FAMILY_EXECUTABLE[family]), version: `${family} 2.0.24`,
+      available: true, path: join(bin, FAMILY_EXECUTABLE[family]), version: `${FAMILY_EXECUTABLE[family]} 2.0.24`,
     });
-    rmSync(join(bin, FAMILY_EXECUTABLE[family]));
-    symlinkSync(join(dir, family, 'v2', family), join(bin, FAMILY_EXECUTABLE[family]));
+  }
+  for (const executable of executables) {
+    rmSync(join(bin, executable));
+    symlinkSync(join(dir, executable, 'v2', executable), join(bin, executable));
   }
   const after = await resolver.resolve({ ...request, nodePath: node, prior: before });
   for (const family of FAMILIES) {
     assert.deepEqual(after.binaries[family], {
-      available: true, path: join(bin, FAMILY_EXECUTABLE[family]), version: `${family} 2.0.25`,
+      available: true, path: join(bin, FAMILY_EXECUTABLE[family]), version: `${FAMILY_EXECUTABLE[family]} 2.0.25`,
     });
   }
 });
@@ -599,7 +602,7 @@ test('launchers: legacy4 manifest bytes verify unchanged; mixed, partial and unk
   manifest.families = ['codex', 'pi', 'devin', 'claude'];
   manifest.launcherFamilies = [...manifest.families];
   manifest.gateFamilies = ['codex', 'pi', 'claude'];
-  delete manifest.binaries.opencode; delete manifest.binaries.antigravity;
+  delete manifest.binaries.opencode; delete manifest.binaries.antigravity; delete manifest.binaries.omniroute;
   const bytes = JSON.stringify(manifest, null, 2) + '\n';
   const digest = createHash('sha256').update(bytes).digest('hex');
   const directory = join(f.stableRoot, 'launchers', digest); mkdirSync(directory);
@@ -632,20 +635,20 @@ test('launchers: legacy4 manifest bytes verify unchanged; mixed, partial and unk
   await assert.rejects(f.launchers.publish({ daemonHome: f.home, stableRoot: f.stableRoot, operationId: 'bad-legacy-publish', candidate: { sha256: f.sha, runtimePath: f.candidate }, node: f.node, binaries }), /missing a binaries.opencode resolution/);
 });
 
-test('launchers: publish writes manifest + 15 quoted launchers (12 gate + 3 shim), verify round-trips', async t => {
+test('launchers: publish writes manifest + 21 quoted launchers (15 gate + 6 shim), verify round-trips', async t => {
   const f = await fixtureRuntime(t);
   assert.equal(basename(f.set.directory), f.set.launchSetSha256);
   assert.equal(f.set.launchManifestSha256, f.set.launchSetSha256);
   const manifest = JSON.parse(readFileSync(f.manifestPath).toString('utf8'));
   assert.equal(manifest.schemaVersion, 1);
-  // The manifest keeps the full five-family resolution record — the shipped
+  // The manifest keeps the full family resolution record — the shipped
   // devin shim validates the complete sets — and records which families are
   // gate execs vs shim launchers.
   assert.deepEqual(manifest.families.sort(), [...FAMILIES].sort());
   assert.deepEqual(manifest.launcherFamilies.sort(), [...FAMILIES].sort());
-  assert.deepEqual(manifest.gateFamilies.sort(), ['antigravity', 'claude', 'codex', 'pi']);
+  assert.deepEqual(manifest.gateFamilies.sort(), ['antigravity', 'claude', 'codex', 'omniroute', 'pi']);
   const names = readdirSync(f.set.directory).sort();
-  assert.equal(names.length, 19);
+  assert.equal(names.length, 22);
   assert.deepEqual(
     f.set.files.map(file => basename(file.path)).sort(),
     FAMILIES.flatMap(family => ROLES.map(role => `slp-${family}-${role}`)).sort(),
@@ -675,7 +678,7 @@ test('launchers: publish writes manifest + 15 quoted launchers (12 gate + 3 shim
   // Exact gate launcher bytes (hook families): the frozen SLP_FAMILY_BIN is
   // exported so the env-free argv0 --version probe still reaches the real
   // binary, then the candidate's gate runs under the frozen Node.
-  for (const family of ['codex', 'pi', 'claude', 'antigravity']) {
+  for (const family of ['codex', 'omniroute', 'pi', 'claude', 'antigravity']) {
     const gate = readFileSync(join(f.set.directory, `slp-${family}-lead`), 'utf8');
     const gateExpected =
       '#!/bin/sh\n' +
@@ -968,7 +971,7 @@ test('gate launcher: env-free argv0 --version reaches the real family binary; gr
   // and passes through; only a daemon-stamped session spawn requires the
   // grant.
   const f = await fixtureRuntime(t);
-  for (const family of ['codex', 'pi', 'claude', 'antigravity']) {
+  for (const family of ['codex', 'omniroute', 'pi', 'claude', 'antigravity']) {
     const probe = spawnSync(join(f.set.directory, `slp-${family}-peer`), ['--version'], {
       encoding: 'utf8',
       env: { PATH: '/usr/bin:/bin' }, // no provider env at all

@@ -370,6 +370,7 @@ const hasDevinTransport = (text: string): boolean => DEVIN_TRANSPORT_MARKERS.som
 const mapped = (text: string | null, shapeId: string) => (text === null ? null : { text, shapeId });
 const MESSAGE_ADAPTERS: Partial<Record<FamilyId, MessageAdapter>> = {
   codex: { userMessage: (text, role) => mapped(stripCompactLaunch(text, "codex", role), "codex-message-v1") },
+  omniroute: { userMessage: (text, role) => mapped(stripCompactLaunch(text, "omniroute", role), "omniroute-message-v1") },
   claude: { userMessage: (text, role) => mapped(stripCompactLaunch(text, "claude", role), "claude-message-v1") },
   // devin: a wrapped message must be exactly one recognized wrapper for the
   // captured actor's role; a message with no transport trace at all is the
@@ -387,7 +388,7 @@ const MESSAGE_ADAPTERS: Partial<Record<FamilyId, MessageAdapter>> = {
 // The handback mapping (last assistant_message of the slice) is one shape per
 // family, independent of how the opening user_message was wrapped.
 const HANDBACK_SHAPES: Record<FamilyId, string> = {
-  codex: "codex-message-v1", claude: "claude-message-v1", devin: "devin-acp-message-v1", pi: "pi-message-v1",
+  codex: "codex-message-v1", omniroute: "omniroute-message-v1", claude: "claude-message-v1", devin: "devin-acp-message-v1", pi: "pi-message-v1",
   opencode: "opencode-unverified",
   antigravity: "antigravity-unverified",
 };
@@ -600,6 +601,7 @@ const piSends: SendAdapter = {
 
 const SEND_ADAPTERS: Record<FamilyId, SendAdapter> = {
   codex: codexSends,
+  omniroute: codexSends,
   claude: claudeSends,
   devin: devinSends,
   pi: piSends,

@@ -87,7 +87,7 @@ The design rationale is in [docs/architecture.md](docs/architecture.md).
 
 | It does                                                                                     | It refuses                                                                        | It never                                                         |
 | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Registers up to 15 `slp-<family>-<role>` providers and the **SLP Supervisor** / **SLP Lead** profiles | To overwrite a provider or profile it does not own (`COLLISION`)             | Creates an agent on install or activation                        |
+| Registers up to 21 `slp-<family>-<role>` providers and the **SLP Supervisor** / **SLP Lead** profiles | To overwrite a provider or profile it does not own (`COLLISION`)             | Creates an agent on install or activation                        |
 | Loads each seat's role instructions at session entry, separate from the task prompt         | To guess when the config drifted outside its journal (`RECOVERY_REQUIRED`)        | Runs a scheduler or agent database; Paseo stays the control plane |
 | Keeps a Peer pool that the Lead picks each Peer's runtime from                               | A Peer binding outside the pool during `prepare`                                 | Writes your repository's routing catalog                          |
 | Validates launch arguments offline (`prepare`), with named failures                          | Unverified or incompatible provider inventory supplied to `prepare`              | Runs a monitoring daemon; `monitor` is a scan you invoke          |
@@ -96,10 +96,17 @@ The design rationale is in [docs/architecture.md](docs/architecture.md).
 | Supports planned owner handoff and a read-only workspace work panel                         | An acknowledgment that does not match a usable offer and current revision pins  | Transfers authority through a chat message or a resource account  |
 | Offers opt-in Jev routing and communication supervision                                    | A Jev routing receipt that fails offline verification (hash, model, catalog)     | Enables external services without your configuration              |
 
-Saved role choices narrow the Supervisor/Lead providers; all six Peer providers remain
+Saved role choices narrow the Supervisor/Lead providers; all seven Peer providers remain
 pool-driven. Provider entries for unavailable CLIs are disabled. Pool checks apply to
 `prepare` and native task dispatch. Role rules guide agents, while managed launch and desk checks cover their own
 interfaces; repository and shell permissions still come from Paseo and the provider.
+
+Custom is available as a first-class family for OpenAI-compatible endpoints.
+Configure its `/v1` endpoint and write-only API key in the Manager's **Custom**
+section, refresh the model list, then select Custom for a role or Peer option.
+The key is kept in a private `0600` state file and is injected only when a
+Custom session opens. Existing installations keep the internal `omniroute`
+family ID for compatibility.
 
 ## The roles
 

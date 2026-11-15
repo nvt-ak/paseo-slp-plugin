@@ -211,7 +211,7 @@ test('mergeToolPolicyPreapprovals fails closed at the 1024 bound — never an in
 
 const silentHost = { rpcDispatched: false, providersSnapshot: null, agentsList: null };
 
-test('auditCapabilities emits per-family rows for all five families plus host-wide rows', () => {
+test('auditCapabilities emits per-family rows for every family plus host-wide rows', () => {
   const { records, gaps } = auditCapabilities({ now: NOW, observed: silentHost });
   for (const family of FAMILY_IDS) {
     const familyRows = records.filter(r => r.family === family);

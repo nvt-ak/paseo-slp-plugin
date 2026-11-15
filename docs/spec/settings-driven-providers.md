@@ -80,10 +80,18 @@ command tail and provider env. `[node, gate]` would probe Node's version;
 an env-dependent launcher would not resolve its binary. Launchers clear
 `NODE_OPTIONS` before Node starts, in addition to child runtime sanitization.
 
-Launch sets publish eighteen files: twelve hook gates and six ACP shim
+Launch sets publish twenty-one files: fifteen hook gates and six ACP shim
 dispatchers. Manifests pin `launcherFamilies` and `gateFamilies` so verification
 reconstructs the correct bytes. Retained manifests without these fields use
 their historical all-shim plan and exact domain.
+
+Custom is the user-facing name of the first-class `omniroute` hook family, which
+is backed by the Codex executable. Its
+endpoint and cached model IDs are plugin state, while its write-only bearer key
+is a separate `0600` file. The key is injected only at session open and never
+enters provider config, journals, receipts, catalogs or logs. This plugin setting
+exists because the invariant is secure host-session injection; protocol and
+harness files have no credential boundary capable of enforcing it.
 
 Hook and wrapper rendering share `roleBundle()` and byte-parity tests.
 ACP delivery reasserts the verified role core on every `session/prompt`;

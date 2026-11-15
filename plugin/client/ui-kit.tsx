@@ -60,6 +60,62 @@ export function Card({ colors, title, subtitle, trailing, children }: {
   );
 }
 
+export function PageHeader({ colors, eyebrow, title, description, trailing }: {
+  colors: Colors;
+  eyebrow: string;
+  title: string;
+  description: string;
+  trailing?: ReactNode;
+}) {
+  return <View style={styles.pageHeader}>
+    <View style={styles.pageHeaderCopy}>
+      <Text style={[styles.eyebrow, { color: colors.accent }]}>{eyebrow}</Text>
+      <Text style={[styles.sectionTitle, { color: colors.foreground }]}>{title}</Text>
+      <Text style={[styles.muted, { color: colors.foregroundMuted }]}>{description}</Text>
+    </View>
+    {trailing ? <View style={styles.pageHeaderTrailing}>{trailing}</View> : null}
+  </View>;
+}
+
+export function ContextBar({ colors, host, home, state, actionLabel, actionDisabled, onAction }: {
+  colors: Colors;
+  host: string;
+  home: string | null;
+  state: string | null;
+  actionLabel: string;
+  actionDisabled?: boolean;
+  onAction(): void;
+}) {
+  return <View style={[styles.contextBar, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+    <View style={styles.contextCopy}>
+      <Text style={[styles.contextHost, { color: colors.foreground }]} numberOfLines={1}>{host}</Text>
+      <Text style={[styles.contextHome, styles.mono, { color: colors.foregroundMuted }]} numberOfLines={1}>
+        {home ?? "Daemon home not detected"}
+      </Text>
+    </View>
+    <View style={styles.contextActions}>
+      <StatePill colors={colors} state={state} />
+      <Button colors={colors} label={actionLabel} disabled={actionDisabled} onPress={onAction} />
+    </View>
+  </View>;
+}
+
+export function SummaryTile({ colors, label, value, tone = "neutral" }: {
+  colors: Colors;
+  label: string;
+  value: string;
+  tone?: "neutral" | "good" | "warning" | "bad";
+}) {
+  const color = tone === "good" ? colors.statusSuccess
+    : tone === "warning" ? colors.statusWarning
+    : tone === "bad" ? colors.statusDanger
+    : colors.foreground;
+  return <View style={[styles.summaryTile, { borderColor: colors.border, backgroundColor: colors.surface2 }]}>
+    <Text style={[styles.eyebrow, { color: colors.foregroundMuted }]}>{label}</Text>
+    <Text style={[styles.summaryValue, { color }]} numberOfLines={2}>{value}</Text>
+  </View>;
+}
+
 /** Compact status badge — the mockup's .badge tones mapped onto the host's
  *  semantic color slots (no hardcoded palette). */
 export function Badge({ colors, label, tone = "neutral" }: {
@@ -574,11 +630,11 @@ export function StatePill({ colors, state }: { colors: Colors; state: string | n
 export const styles = StyleSheet.create({
   headerRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   pageTitle: { fontSize: 22, fontWeight: "700" },
-  card: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
-  cardTitle: { fontSize: 18, fontWeight: "600" },
+  card: { borderWidth: 1, borderRadius: 16, padding: 18, gap: 14 },
+  cardTitle: { fontSize: 17, fontWeight: "600" },
   muted: { fontSize: 14, lineHeight: 21 },
   mutedSmall: { fontSize: 12, lineHeight: 16 },
-  button: { minHeight: 44, justifyContent: "center", borderWidth: 1, borderRadius: 7, paddingVertical: 8, paddingHorizontal: 12, alignItems: "center", alignSelf: "flex-start" },
+  button: { minHeight: 42, justifyContent: "center", borderWidth: 1, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 14, alignItems: "center", alignSelf: "flex-start" },
   buttonDisabled: { opacity: 0.45 },
   buttonLabel: { fontSize: 14, fontWeight: "600" },
   checkRow: { minHeight: 44, flexDirection: "row", alignItems: "flex-start", gap: 10, borderRadius: 6, padding: 2 },
@@ -597,7 +653,7 @@ export const styles = StyleSheet.create({
   fieldLabel: { fontSize: 13, fontWeight: "500" },
   roleBox: { borderWidth: 1, borderRadius: 8, padding: 12, gap: 10 },
   roleTitle: { fontSize: 14, fontWeight: "600" },
-  input: { minHeight: 44, borderWidth: 1, borderRadius: 6, paddingVertical: 8, paddingHorizontal: 10, fontSize: 14 },
+  input: { minHeight: 44, borderWidth: 1, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, fontSize: 14 },
   inputMultiline: { minHeight: 72, textAlignVertical: "top" },
   collapseHeader: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 6, padding: 2 },
   collapseChevron: { fontSize: 14, width: 14 },
@@ -616,14 +672,14 @@ export const styles = StyleSheet.create({
   // Draft-clarity mockup tokens mapped onto host theme slots — card-head
   // row, badges, tinted notices, mono identity text, underlined token links.
   cardHeadRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
-  badge: { borderWidth: 1, borderRadius: 5, paddingVertical: 2, paddingHorizontal: 7 },
+  badge: { borderWidth: 1, borderRadius: 999, paddingVertical: 3, paddingHorizontal: 9 },
   badgeLabel: { fontSize: 11, fontWeight: "700", lineHeight: 16 },
   eyebrow: { fontSize: 11, fontWeight: "700", letterSpacing: 1.6, textTransform: "uppercase" },
   noticeBox: { borderWidth: 1, borderRadius: 8, padding: 12, gap: 6 },
   confirmBox: { borderWidth: 1, borderRadius: 7, padding: 12, gap: 8 },
   mono: { fontFamily: "monospace" },
   tokenText: { fontFamily: "monospace", fontSize: 12, textDecorationLine: "underline" },
-  savedProvider: { borderLeftWidth: 3, borderRadius: 6, padding: 12, gap: 4 },
+  savedProvider: { borderLeftWidth: 3, borderRadius: 10, padding: 14, gap: 5 },
   seatState: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
   pickRow: { borderTopWidth: 1, paddingVertical: 10, gap: 6 },
   // Visual-system wave — routing headline, in-surface nav strip, the
@@ -631,10 +687,28 @@ export const styles = StyleSheet.create({
   // All geometry/type from manager-reviewed.html; fills map to surface2
   // (no accent-tint slot) and the focus ring to accent (no focus slot).
   routingHeadline: { fontSize: 27, fontWeight: "700", letterSpacing: -0.5, lineHeight: 33 },
-  navStrip: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
-  navItem: { minHeight: 44, justifyContent: "center", paddingVertical: 9, paddingHorizontal: 12, borderRadius: 6 },
+  managerBody: { flexDirection: "row", alignItems: "flex-start", gap: 24, width: "100%" },
+  navRail: { width: 196, flexShrink: 0, gap: 5 },
+  navGroup: { fontSize: 10, fontWeight: "700", letterSpacing: 1.4, textTransform: "uppercase", marginTop: 13, marginBottom: 3, paddingHorizontal: 10 },
+  pageColumn: { flex: 1, minWidth: 0, gap: 16 },
+  pageStack: { gap: 16 },
+  pageHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 16, paddingVertical: 4 },
+  pageHeaderCopy: { flex: 1, minWidth: 240, maxWidth: 720, gap: 5 },
+  pageHeaderTrailing: { paddingTop: 4 },
+  sectionTitle: { fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.5 },
+  contextBar: { borderWidth: 1, borderRadius: 14, paddingVertical: 11, paddingHorizontal: 14, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  contextCopy: { flex: 1, minWidth: 180, gap: 2 },
+  contextHost: { fontSize: 14, fontWeight: "600" },
+  contextHome: { fontSize: 11, lineHeight: 15 },
+  contextActions: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  summaryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  summaryTile: { borderWidth: 1, borderRadius: 12, padding: 13, gap: 6, flexGrow: 1, flexBasis: 160, minWidth: 0 },
+  summaryValue: { fontSize: 17, lineHeight: 22, fontWeight: "600" },
+  navStrip: { gap: 5 },
+  navItem: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 10 },
   navItemCompact: { paddingVertical: 8, paddingHorizontal: 10 },
   navLabel: { fontSize: 13, fontWeight: "500" },
+  navGlyph: { width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: "700" },
   // Two bases341 + gap18 wrap below700px using native layout alone.
   // A narrow container clamps each panel, including phones under341px.
   profileGrid: { gap: 18, flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start" },

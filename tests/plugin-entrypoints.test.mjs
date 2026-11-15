@@ -261,6 +261,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'enforcement-runtime-pin',
       'enforcement-status',
       'get-jev',
+      'get-omniroute',
       'get-peer-pool',
       'get-role-routing',
       'get-supervision',
@@ -268,9 +269,12 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'get-workspace-workflow',
       'local-target',
       'reconcile',
+      'refresh-omniroute-models',
       'set-jev',
       'set-jev-key',
       'set-language',
+      'set-omniroute',
+      'set-omniroute-key',
       'set-peer-pool',
       'set-role-routing',
       'set-supervision',
@@ -465,6 +469,11 @@ test('the catalog RPC passes per-model thinking options through to CatalogOutput
   ];
   const paseo = {
     providers: {
+      // Keep this shared plugin-process fixture snapshot-capable. A loading
+      // entry deliberately resolves through the listing methods exercised by
+      // this test without latching the process-wide legacy fallback for the
+      // Custom catalog regression that follows.
+      snapshot: async () => ({ entries: [{ provider: 'codex', status: 'loading', models: [], modes: [] }], error: null }),
       listModels: async () => ({
         models: [
           { id: 'gpt-5.6', label: 'GPT 5.6', thinkingOptions: thinking, defaultThinkingOptionId: 'medium' },
@@ -486,6 +495,42 @@ test('the catalog RPC passes per-model thinking options through to CatalogOutput
   // The wire schema round-trips the result — thinkingOptions and
   // defaultThinkingOptionId are part of CatalogOutput now.
   assert.deepEqual(CatalogOutput.parse(result), result);
+});
+
+test('the Custom catalog reads modes from its managed provider instead of stock Codex availability', async t => {
+  const contribute = await importContribute(t);
+  const registrations = [];
+  const cleanup = contribute({
+    registerProvider: () => {},
+    handle: (contract, handler) => registrations.push({ name: contract.name, handler }),
+    before: () => () => {},
+    on: () => () => {},
+  });
+  t.after(() => cleanup());
+  const catalogHandler = registrations.find(r => r.name === 'catalog')?.handler;
+  assert.equal(typeof catalogHandler, 'function');
+
+  const home = mkdtempSync(join(tmpdir(), 'paseo-custom-catalog-'));
+  writeFileSync(join(home, 'config.json'), '{}\n');
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const refreshed = [];
+  const paseo = { providers: {
+    refresh: async ({ providers }) => { refreshed.push(...providers); },
+    snapshot: async () => ({ entries: [
+      { provider: 'slp-omniroute-supervisor', status: 'ready', models: [], modes: [{ id: 'full-access', label: 'Full access' }] },
+      { provider: 'codex', status: 'unavailable', models: [], modes: [], error: 'provider codex is unavailable' },
+    ], error: null }),
+    listModels: async () => ({ models: [] }),
+    listModes: async () => ({ modes: [] }),
+    listFeatures: async () => ({ features: [] }),
+  } };
+
+  const result = CatalogOutput.parse(await catalogHandler({
+    schemaVersion: 1, family: 'omniroute', role: 'supervisor', cwd: home,
+  }, { paseo }));
+  assert.deepEqual(refreshed, ['slp-omniroute-supervisor']);
+  assert.deepEqual(result.modes, [{ id: 'full-access', label: 'Full access' }]);
+  assert.equal(result.error, null);
 });
 
 test('CatalogModel round-trips thinking options and strips future host keys', () => {

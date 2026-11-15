@@ -33,8 +33,9 @@ import {
 import { ProviderOverrideSchema } from '@getpaseo/protocol/provider-config';
 import { PinnedPersistedConfigSchema } from '../../plugin/server/config-transaction.ts';
 import { OperationConflict } from '../../plugin/shared/contracts.ts';
+import { FAMILY_IDS } from '../../plugin/shared/runtime/families.ts';
 
-export const FAMILIES = ['codex', 'pi', 'devin', 'claude', 'opencode', 'antigravity'];
+export const FAMILIES = [...FAMILY_IDS];
 export const ROLES = ['supervisor', 'lead', 'peer'];
 export const OWNED_IDS = FAMILIES.flatMap(f => ROLES.map(r => `slp-${f}-${r}`)).sort();
 export const sha256 = data => createHash('sha256').update(data).digest('hex');

@@ -68,22 +68,39 @@ Activation:
 
 - Materializes the embedded payload to
   `<paseo-home>/slp-runtime/<candidate-sha256>/` — immutable per release.
-- Resolves stable Node plus the six provider-family executables (real
+- Resolves stable Node plus the seven provider-family entries (Custom, whose
+  internal family ID remains `omniroute`,
+  intentionally shares the verified Codex executable; real
   `--version` probes; unresolved families fail closed).
 - Writes launch shims under `slp-runtime/launchers/<launchset-sha256>/` —
   the stable paths the providers reference, so runtime swaps never break
   running sessions.
-- Patches `config.json` with up to eighteen providers
-  `slp-{codex,pi,devin,claude,opencode,antigravity}-{supervisor,lead,peer}`, the two saved
+- Patches `config.json` with up to twenty-one providers
+  `slp-{codex,omniroute,pi,devin,claude,opencode,antigravity}-{supervisor,lead,peer}`, the two saved
   profiles **SLP Supervisor** and **SLP Lead**, and enables MCP injection.
   Saved role routing generates only the chosen Supervisor/Lead providers
-  and all six Peer providers; absent routing keeps all eighteen.
+  and all seven Peer providers; absent routing keeps all twenty-one.
 - Records a receipt in `slp-runtime/state/receipt.json` — the journal of
   every operation, used for drift detection and recovery.
 
 The screen's **Inspect** / **Refresh** button is read-only — use it to inspect state
 (`INACTIVE`/`ACTIVE`/`RECOVERY_REQUIRED`), the current binding, family
 availability and conflicts before changing anything.
+
+### Custom provider
+
+The Manager's **Custom** section stores an OpenAI-compatible base URL ending
+in `/v1` and a write-only API key. Remote endpoints require HTTPS; loopback HTTP
+is allowed for a local endpoint. The key lives separately at
+`slp-runtime/state/omniroute.key` with mode `0600`; RPC responses, receipts and
+logs expose only whether a usable key exists. **Refresh models** explicitly calls
+`GET <base-url>/models` and caches the returned model IDs. Custom sessions
+receive `OPENAI_BASE_URL` and `OPENAI_API_KEY` only during `session_open` and fail
+closed when settings or the private key are missing.
+
+This belongs in the plugin because secure, per-session credential injection and
+the compatibility ID and `slp-omniroute-*` provider lifecycle are host invariants. Repository protocol
+and the offline harness cannot safely own or inject a user-scoped daemon secret.
 
 - No agent is created during install or activation. The three roles stay
   intact.

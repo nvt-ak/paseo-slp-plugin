@@ -1122,12 +1122,12 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
                         />
                       </>
                     ) : null}
-                    {seatCatalog && seatCatalog.models.length > 0 ? (
+                    {seat.family !== "" ? (
                       <OptionPicker
                         colors={colors}
                         label="Model"
                         hint="Required on an enabled seat"
-                        options={seatCatalog.models}
+                        options={seatCatalog?.models ?? []}
                         value={seat.model}
                         onChange={setSeatField(index, "model")}
                         onOpen={() => { if (seat.family !== "") void retryCatalog(seat.family, "peer"); }}

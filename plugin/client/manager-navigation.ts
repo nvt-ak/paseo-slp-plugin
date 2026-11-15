@@ -2,13 +2,14 @@ import type { PluginScreenParams } from "@getpaseo/plugin/client";
 
 export const MANAGER_SCREEN_ID = "manager";
 export const MANAGER_SECTIONS = [
-  { id: "overview", label: "Overview" },
-  { id: "profiles", label: "Profiles" },
-  { id: "pool", label: "Peer pool" },
-  { id: "jev", label: "Routing / Jev" },
-  { id: "supervision", label: "Supervision" },
-  { id: "language", label: "Language" },
-  { id: "maintenance", label: "Maintenance" },
+  { id: "overview", label: "Overview", glyph: "⌂", group: "Workspace", description: "Runtime health, active binding and configuration at a glance." },
+  { id: "profiles", label: "Profiles", glyph: "◎", group: "Workspace", description: "Choose the provider, model and execution settings for Supervisor and Lead." },
+  { id: "pool", label: "Peer pool", glyph: "◇", group: "Workspace", description: "Build the reusable Peer presets available to Lead during formation." },
+  { id: "omniroute", label: "Custom", glyph: "↗", group: "Providers", description: "Connect an OpenAI-compatible endpoint and discover its model catalog." },
+  { id: "jev", label: "Routing / Jev", glyph: "⇄", group: "Automation", description: "Configure bounded model-assisted routing decisions and their capabilities." },
+  { id: "supervision", label: "Supervision", glyph: "◉", group: "Automation", description: "Route findings, thresholds and follow-up behavior for active Leads." },
+  { id: "language", label: "Language", glyph: "文", group: "Preferences", description: "Set the communication language injected into managed sessions." },
+  { id: "maintenance", label: "Maintenance", glyph: "⚙", group: "System", description: "Activate, inspect drift, recover interrupted work or deactivate the runtime." },
 ] as const;
 export type ManagerSectionId = (typeof MANAGER_SECTIONS)[number]["id"];
 

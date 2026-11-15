@@ -8,6 +8,7 @@
 // share one host session; drafts remain mounted while sections change.
 // Target paths and authority acknowledgments never enter screen params.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Modal } from "@getpaseo/plugin/client/react-native";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
@@ -18,7 +19,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, setJev, setJevKey, testJev, getPeerPool, setPeerPool } from "../shared/contracts.ts";
+import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, setJev, setJevKey, testJev, getPeerPool, setPeerPool, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "../shared/contracts.ts";
 import { getSupervision, setSupervision } from "../shared/supervision.ts";
 import { FAMILY_IDS, FAMILY_LABEL, FAMILY_PICKER_ORDER } from "../shared/runtime/families.ts";
 import type { RoleName } from "../shared/runtime/families.ts";
@@ -71,12 +72,15 @@ import {
   CheckRow,
   ChipSelect,
   Collapse,
+  ContextBar,
   Field,
   KV,
   LanguageCard,
   OptionPicker,
+  PageHeader,
   SeatTemplateRow,
   StatePill,
+  SummaryTile,
   SwitchRow,
   focusRing,
   styles,
@@ -88,6 +92,7 @@ import { useCatalogCache, useCatalogDemand } from "./catalog-demand.ts";
 import { useLanguageCard } from "./cards/language.ts";
 import { useRoutingCard, RoutingCard } from "./cards/routing.tsx";
 import { useJevCard, JevCard, JEV_KIND_DEFAULT, JEV_KIND_LABEL } from "./cards/jev.tsx";
+import { useOmniRouteCard, OmniRouteCard } from "./cards/omniroute.tsx";
 import { usePeerPoolCard, PeerPoolCard } from "./cards/peer-pool.tsx";
 import { useSupervisionCard, SupervisionCard } from "./cards/supervision.tsx";
 
@@ -142,6 +147,10 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   const callSetJev = useRpc(setJev);
   const callSetJevKey = useRpc(setJevKey);
   const callTestJev = useRpc(testJev);
+  const callGetOmniRoute = useRpc(getOmniRoute);
+  const callSetOmniRoute = useRpc(setOmniRoute);
+  const callSetOmniRouteKey = useRpc(setOmniRouteKey);
+  const callRefreshOmniRouteModels = useRpc(refreshOmniRouteModels);
   const callGetPeerPool = useRpc(getPeerPool);
   const callSetPeerPool = useRpc(setPeerPool);
   const callGetSupervision = useRpc(getSupervision);
@@ -336,6 +345,21 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
     callSetJev,
     callSetJevKey,
     callTestJev,
+    update,
+  });
+
+  const omniRoute = useOmniRouteCard({
+    target,
+    targetKey: key,
+    callGet: callGetOmniRoute,
+    callSet: callSetOmniRoute,
+    callSetKey: callSetOmniRouteKey,
+    callRefresh: callRefreshOmniRouteModels,
+    onModelsChanged: () => Promise.all([
+      retryCatalog("omniroute", "supervisor"),
+      retryCatalog("omniroute", "lead"),
+      retryCatalog("omniroute", "peer"),
+    ]),
     update,
   });
 
@@ -593,6 +617,11 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   };
 
   const headerSubtitle = `${statusFresh ? "Runtime and work settings" : view.lastError ? "Runtime read unavailable" : statusView ? "Updating saved view" : "Reading runtime"} on ${host.label}`;
+  const pageHeader = (id: ManagerSectionId, trailing?: ReactNode) => {
+    const section = MANAGER_SECTIONS.find(candidate => candidate.id === id)!;
+    return <PageHeader colors={colors} eyebrow={section.group} title={section.label}
+      description={section.description} trailing={trailing} />;
+  };
   return (
     <ScrollView
       style={{ backgroundColor: colors.surface0 }}
@@ -600,7 +629,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
     >
       <View style={styles.headerRow}>
         <View style={{ flex: 1, gap: 4 }}>
-          <Text style={[styles.pageTitle, { color: colors.foreground }]}>SLP</Text>
+          <Text style={[styles.pageTitle, { color: colors.foreground }]}>Paseo SLP</Text>
           <Text numberOfLines={1} ellipsizeMode="tail" accessibilityLiveRegion="polite"
             accessibilityLabel={headerSubtitle} accessibilityHint={!statusFresh ? "Writes wait for a fresh read." : undefined}
             style={[styles.muted, { color: colors.foregroundMuted }]}>
@@ -609,8 +638,6 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         </View>
         <StatePill colors={colors} state={statusView?.state ?? null} />
       </View>
-
-      <RuntimeIdentity colors={colors} statusView={statusView} home={home} />
 
         <>
         {view.lastError ? <Text selectable style={[styles.muted, { color: colors.statusDanger }]}>{view.lastError}</Text> : null}
@@ -644,66 +671,60 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
 
       {params.section && !MANAGER_SECTIONS.some(section => section.id === params.section) ?
         <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Unknown section. Showing Overview.</Text> : null}
-      {compact ? <SettingsSelect label="SLP section" value={activeSection}
-        options={MANAGER_SECTIONS.map(section => ({ label: section.label, value: section.id }))}
-        onValueChange={setActiveSection} /> : null}
-          <View style={compact ? { display: "none" } : undefined}><View role="tablist" accessibilityLabel="Manager sections" style={styles.navStrip}>
-            {MANAGER_SECTIONS.map(section => {
-              const active = activeSection === section.id;
-              return (
-                <Pressable
-                  key={section.id}
-                  onPress={() => setActiveSection(section.id)}
-                  accessibilityRole="tab"
-                  accessibilityLabel={`${section.label} tab`}
-                  accessibilityState={{ selected: active }}
-                  style={(state: ControlState) => [
-                    styles.navItem,
-                    compact && styles.navItemCompact,
-                    (active || (state.hovered && !active)) && { backgroundColor: colors.surface2 },
-                    state.focused && focusRing(colors),
-                    state.pressed && { opacity: 0.75 },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.navLabel,
-                      compact && { fontSize: 12 },
-                      { color: active ? colors.accent : colors.foregroundMuted },
-                      active && { fontWeight: "700" },
-                    ]}
-                  >
-                    {section.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View></View>
+      <View style={styles.managerBody}>
+        <View role="tablist" accessibilityLabel="Manager sections" style={compact ? { display: "none" } : styles.navRail}>
+          {MANAGER_SECTIONS.map((section, index) => {
+            const active = activeSection === section.id;
+            const showGroup = index === 0 || MANAGER_SECTIONS[index - 1].group !== section.group;
+            return <View key={section.id} style={{ gap: 3 }}>
+              {showGroup ? <Text style={[styles.navGroup, { color: colors.foregroundMuted }]}>{section.group}</Text> : null}
+              <Pressable
+                onPress={() => setActiveSection(section.id)}
+                accessibilityRole="tab"
+                accessibilityLabel={`${section.label} tab`}
+                accessibilityState={{ selected: active }}
+                style={(state: ControlState) => [
+                  styles.navItem,
+                  (active || (state.hovered && !active)) && { backgroundColor: colors.surface2 },
+                  state.focused && focusRing(colors),
+                  state.pressed && { opacity: 0.75 },
+                ]}
+              >
+                <View style={[styles.navGlyph, { backgroundColor: active ? colors.accent : colors.surface1 }]}>
+                  <Text style={{ color: active ? colors.accentForeground : colors.foregroundMuted }}>{section.glyph}</Text>
+                </View>
+                <Text style={[styles.navLabel, { color: active ? colors.foreground : colors.foregroundMuted }, active && { fontWeight: "700" }]}>
+                  {section.label}
+                </Text>
+              </Pressable>
+            </View>;
+          })}
+        </View>
 
-      <Card
-        colors={colors}
-        title="Inspect selected host"
-        subtitle="Read-only inspection. Refresh after changing the binding or configuration."
-      >
-        {home ? (
-          <KV colors={colors} label="Daemon home" value={home} />
-        ) : (
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-            Daemon home not detected — configure one under Advanced.
-          </Text>
-        )}
-        <Button
-          colors={colors}
-          label={statusView ? "Refresh" : "Inspect"}
-          onPress={() => { if (target) void refresh(target, view.pending?.operationId); }}
-          disabled={!target || view.busy}
-        />
-      </Card>
+        <View style={styles.pageColumn}>
+          {compact ? <SettingsSelect label="SLP section" value={activeSection}
+            options={MANAGER_SECTIONS.map(section => ({ label: section.label, value: section.id }))}
+            onValueChange={setActiveSection} /> : null}
+          <ContextBar colors={colors} host={host.label} home={home || null} state={statusView?.state ?? null}
+            actionLabel={statusView ? "Refresh" : "Inspect"} actionDisabled={!target || view.busy}
+            onAction={() => { if (target) void refresh(target, view.pending?.operationId); }} />
 
       {view.lastError && statusView ? <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Last status read retained. Refresh to verify current state.</Text> : null}
       {view.lastError && !statusView ? <Text selectable style={[styles.muted, { color: colors.statusDanger }]}>{view.lastError}</Text> : null}
+      <View style={[styles.pageStack, sectionShown("overview")]}>
+      {pageHeader("overview")}
+      <RuntimeIdentity colors={colors} statusView={statusView} home={home} />
       {statusView ? (
-        <View style={sectionShown("overview")}><Card
+        <>
+        <View style={styles.summaryGrid}>
+          <SummaryTile colors={colors} label="Runtime" value={statusView.state}
+            tone={statusView.state === "ACTIVE" ? "good" : statusView.state === "RECOVERY_REQUIRED" ? "warning" : "neutral"} />
+          <SummaryTile colors={colors} label="Providers"
+            value={`${statusView.families.filter(family => family.availability === "available").length} available`} />
+          <SummaryTile colors={colors} label="Conflicts" value={conflictList.length === 0 ? "None" : String(conflictList.length)}
+            tone={conflictList.length === 0 ? "good" : "bad"} />
+        </View>
+        <Card
           colors={colors}
           title="Runtime status"
           subtitle={stateHint(statusView.state) || undefined}
@@ -779,18 +800,20 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
               ))}
             </View>
           ) : null}
-        </Card></View>
+        </Card></>
       ) : null}
 
-      <View style={sectionShown("overview")}><Card colors={colors} title="Configuration" subtitle="Drafts stay here while you switch sections. Save each editor explicitly.">
+      <Card colors={colors} title="Configuration" subtitle="Drafts stay here while you switch sections. Save each editor explicitly.">
         <KV colors={colors} label="Profiles" value={routing.saved ? saveApplyBusy || view.pending ? view.pending?.uncertain ? "Saved; Apply outcome unconfirmed" : "Saved; Apply operation in progress" : "Saved; inspect latest Apply result" : routing.dirty ? "Unsaved draft" : routing.diverged ? "Saved profiles differ from binding" : "Inspect Profiles for saved and applied settings"} />
         <KV colors={colors} label="Peer pool" value={pool.poolReadError ? "Read unavailable" : pool.poolDirty ? "Unsaved draft" : pool.poolData?.error ? "Pool unavailable" : pool.poolData ? pool.poolData.pool ? "Saved pool; read at next formation" : "No saved pool" : "Awaiting pool read"} />
         <KV colors={colors} label="Jev" value={jevSummary(jev.view, jev.loadError, { dirty: jev.dirty, saved: jev.saved })} />
         <View style={styles.chipRow}>{MANAGER_SECTIONS.filter(section => section.id !== "overview" && section.id !== "maintenance").map(section => <Button key={section.id} colors={colors} label={`Open ${section.label.toLowerCase()}`} onPress={() => setActiveSection(section.id)} />)}</View>
-      </Card></View>
+      </Card>
+      </View>
 
       {/* Keep the Profiles frame mounted while the first read is pending. */}
-        <View style={sectionShown("profiles")}>
+        <View style={[styles.pageStack, sectionShown("profiles")]}>
+        {pageHeader("profiles", routing.dirty ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : routing.saved ? <Badge colors={colors} label="Saved" tone="good" /> : undefined)}
         <RoutingCard
           colors={colors}
           target={target}
@@ -813,7 +836,8 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         // .paseo-slp/slp-routing.json. This card is its sole writer; it loads
         // with the target (independent of binding, like the Jev card) and a
         // save takes effect the next time a Lead reads `routes`.
-        <View style={sectionShown("pool")}>
+        <View style={[styles.pageStack, sectionShown("pool")]}>
+        {pageHeader("pool", pool.poolDirty ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : undefined)}
         <PeerPoolCard
           colors={colors}
           target={target}
@@ -831,8 +855,14 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         </View>
       ) : null}
 
+      {target ? <View style={[styles.pageStack, sectionShown("omniroute")]}>
+        {pageHeader("omniroute", omniRoute.view?.models.length ? <Badge colors={colors} label={`${omniRoute.view.models.length} models`} tone="good" /> : undefined)}
+        <OmniRouteCard colors={colors} target={target} omni={omniRoute} />
+      </View> : null}
+
       {statusView ? (
-        <View style={sectionShown("language")}>
+        <View style={[styles.pageStack, sectionShown("language")]}>
+        {pageHeader("language", language.on ? <Badge colors={colors} label="Enabled" tone="good" /> : <Badge colors={colors} label="Model default" />)}
         <LanguageCard
           colors={colors}
           disabled={language.disabled || !statusFresh}
@@ -855,16 +885,20 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         // effect at the NEXT preparation — a running session is never
         // mutated. The key is write-only: the card reports hasKey, never the
         // value.
-        <View style={sectionShown("jev")}>
+        <View style={[styles.pageStack, sectionShown("jev")]}>
+        {pageHeader("jev", jev.dirty ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : undefined)}
         <JevCard colors={colors} target={target} jev={jev} />
         </View>
       ) : null}
 
-      {target ? <View style={sectionShown("supervision")}>
+      {target ? <View style={[styles.pageStack, sectionShown("supervision")]}>
+        {pageHeader("supervision")}
         <SupervisionCard colors={colors} target={target} jev={jev} supervision={supervision} navigation={navigation} />
       </View> : null}
 
-      <View style={sectionShown("maintenance")}>
+      <View style={[styles.pageStack, sectionShown("maintenance")]}>
+      {pageHeader("maintenance")}
+      <RuntimeIdentity colors={colors} statusView={statusView} home={home} />
       <Card colors={colors} title="Runtime setup" subtitle="Initial activation, runtime updates and recovery. Saving Profiles applies its choices automatically.">
         {confirmationControls()}
         <Button colors={colors} kind="primary" label={activationLabel(statusView)} onPress={runActivate}
@@ -975,6 +1009,8 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
           />
         </View>
       </Collapse>
+      </View>
+        </View>
       </View>
     </ScrollView>
   );

@@ -47,6 +47,7 @@ export interface FamilySpec {
 
 export const FAMILIES = [
   { id: "codex", label: "Codex", transport: "hook", binEnv: "SLP_CODEX_BIN", extends: "codex", pickerRank: 1 },
+  { id: "omniroute", label: "Custom", transport: "hook", binEnv: "SLP_OMNIROUTE_BIN", binary: "codex", extends: "codex", pickerRank: 2 },
   { id: "pi", label: "Pi", transport: "hook", binEnv: "SLP_PI_BIN", extends: "pi", pickerRank: 2 },
   { id: "devin", label: "Devin", transport: "wrapper", binEnv: "SLP_DEVIN_BIN", extends: "acp", pickerRank: 3 },
   { id: "claude", label: "Claude Code", transport: "hook", binEnv: "SLP_CLAUDE_BIN", extends: "claude", pickerRank: 0 },
@@ -120,6 +121,10 @@ export const OWNED_PROVIDER_IDS: string[] = FAMILY_IDS.flatMap(family =>
 // adding a future family does not authorize another history format.
 export const LEGACY_FAMILY_IDS = ['codex', 'pi', 'devin', 'claude'] as const;
 export const PRE_ANTIGRAVITY_FAMILY_IDS = ['codex', 'pi', 'devin', 'claude', 'opencode'] as const;
+export const PRE_OMNIROUTE_FAMILY_IDS = ['codex', 'pi', 'devin', 'claude', 'opencode', 'antigravity'] as const;
+export const PRE_OMNIROUTE_PROVIDER_IDS = PRE_OMNIROUTE_FAMILY_IDS.flatMap(family =>
+  ROLES.map(role => ownedProviderId(family, role)),
+).sort();
 export const PRE_ANTIGRAVITY_PROVIDER_IDS = PRE_ANTIGRAVITY_FAMILY_IDS.flatMap(family =>
   ROLES.map(role => ownedProviderId(family, role)),
 ).sort();
@@ -131,12 +136,14 @@ const exactSet = (keys: readonly string[], expected: readonly string[]) =>
     && expected.every(key => keys.includes(key));
 export function persistedFamilyIds(keys: readonly string[]): readonly FamilyId[] | null {
   if (exactSet(keys, FAMILY_IDS)) return FAMILY_IDS;
+  if (exactSet(keys, PRE_OMNIROUTE_FAMILY_IDS)) return PRE_OMNIROUTE_FAMILY_IDS;
   if (exactSet(keys, PRE_ANTIGRAVITY_FAMILY_IDS)) return PRE_ANTIGRAVITY_FAMILY_IDS;
   if (exactSet(keys, LEGACY_FAMILY_IDS)) return LEGACY_FAMILY_IDS;
   return null;
 }
 export function persistedProviderIds(keys: readonly string[]): readonly string[] | null {
   if (exactSet(keys, OWNED_PROVIDER_IDS)) return OWNED_PROVIDER_IDS;
+  if (exactSet(keys, PRE_OMNIROUTE_PROVIDER_IDS)) return PRE_OMNIROUTE_PROVIDER_IDS;
   if (exactSet(keys, PRE_ANTIGRAVITY_PROVIDER_IDS)) return PRE_ANTIGRAVITY_PROVIDER_IDS;
   if (exactSet(keys, LEGACY_OWNED_PROVIDER_IDS)) return LEGACY_OWNED_PROVIDER_IDS;
   return null;

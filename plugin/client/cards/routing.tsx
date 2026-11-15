@@ -371,27 +371,17 @@ export function RoutingCard({ colors, target, statusView, routing, catalogs, cat
               <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Profile read unavailable: {routing.readError}</Text>
               <Button colors={colors} label="Retry profile read" onPress={routing.retryRead} />
             </View> : null}
-            {catalogPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.model} value={routing.ready && !routing.readError ? form.model : undefined} /> : roleCatalog && roleCatalog.models.length > 0 ? (
+            {catalogPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.model} value={routing.ready && !routing.readError ? form.model : undefined} /> : (
               <OptionPicker
                 colors={colors}
                 label="Model"
                 hint="Provider default when unset"
-                options={roleCatalog.models}
+                options={roleCatalog?.models ?? []}
                 value={form.model}
                 onChange={routing.setField(role, "model")}
                 onOpen={() => { void retryCatalog(form.family, role); }}
                 disabled={disabled}
                 placeholder="Filter models…"
-              />
-            ) : (
-              <Field
-                colors={colors}
-                label="Model"
-                hint="Provider default when unset"
-                value={form.model}
-                onChangeText={routing.setField(role, "model")}
-                placeholder="Model ID — e.g. swe-2-max"
-                disabled={disabled}
               />
             )}
             {roleCatalog?.models.length === 0 ? (
