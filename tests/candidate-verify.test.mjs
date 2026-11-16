@@ -1119,8 +1119,8 @@ test('static — the predicate catches an injected receipt.json literal', () => 
 // R2-C1 — the test writes nothing into the repo tree: the artifact bytes are
 // asserted in memory and dropped into the (cleaned) fixture dir for
 // inspection, so a clean checkout without .local-checks passes on CI.
-const CANONICAL_LITERAL_BYTES = 4748;
-const CANONICAL_LITERAL_SHA256 = 'bdbc72dcb3d9ef31fc38c9e5591dd6575bf4a467ca5007e30aefbf7263da9bc3';
+const CANONICAL_LITERAL_BYTES = 4780;
+const CANONICAL_LITERAL_SHA256 = '87d03a7feb2ba375b63cf5702852f30d10a6e17a6829b53d8b6d19be971b3825';
 test('canonical representative fixture — reproducible bytes + sha256', async t => {
   const dir = join(tmpdir(), 'slp-p1-canonical-fixture');
   rmSync(dir, { recursive: true, force: true });

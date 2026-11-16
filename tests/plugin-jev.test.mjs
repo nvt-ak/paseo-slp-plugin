@@ -209,6 +209,25 @@ test('typesafe kind: config round-trip, jev-typesafe.key lifecycle, /v1/models p
   assert.match(denied.detail, /HTTP 401/);
 });
 
+test('custom kind: LM Studio config and connection probe work without a stored key', async t => {
+  const home = makeHome(t);
+  const calls = [];
+  const jev = createJev({ fetchImpl: async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, json: async () => ({ data: [{ id: 'turintech/kev-9b-artemis' }] }) };
+  } });
+  const custom = config({ provider: {
+    kind: 'custom', baseUrl: 'http://localhost:1234', model: 'turintech/kev-9b-artemis',
+  } });
+  const stored = await setJev(jev, home, custom);
+  assert.equal(stored.jev.provider.kind, 'custom');
+  assert.equal(stored.jev.hasKey, false);
+  const result = await testJev(jev, home);
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].url, 'http://localhost:1234/v1/models');
+  assert.equal(calls[0].init.headers.authorization, undefined);
+});
+
 test('test-jev reports HTTP and network failures without throwing or leaking', async t => {
   const home = makeHome(t);
   const secret = fakeOrKey('d0n0tleakme-plugin');

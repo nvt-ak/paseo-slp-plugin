@@ -14,7 +14,7 @@
 // provider-less OFF/unknown-key files; plugin persisted/RPC schemas stay strict.
 // test-jev is the ONLY Jev RPC that touches the network (explicit human
 // action — per kind: GET {origin}/api/v1/auth/key for openrouter, GET
-// {baseUrl}/v1/models for typesafe); the fetch seam is injectable.
+// {baseUrl}/v1/models for typesafe/custom); the fetch seam is injectable.
 
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -45,16 +45,15 @@ import {
 // Writer-owned locations for readers such as the observer (stableRoot input).
 export { jevConfigPath, jevKeyPath } from "./runtime/jev-state.ts";
 const DEFAULT_KIND = "openrouter";
-const KIND_LABEL: Record<string, string> = { openrouter: "OpenRouter", typesafe: "TypeSafe" };
+const KIND_LABEL: Record<string, string> = { openrouter: "OpenRouter", typesafe: "TypeSafe", custom: "Custom" };
 
-// Live auth probe per provider kind — both are documented key-check
-// endpoints that answer 401 on a bad Bearer. openrouter's probe lives under
+// Live connection probe per provider kind. OpenRouter's auth probe lives under
 // /api/v1 on the origin regardless of a configured /api/v1 prefix (resolve
-// from origin so the prefixed form does not double-prefix). typesafe's
-// /v1/models hangs off the configured baseUrl so a custom endpoint/proxy
-// with a path prefix is probed at its own mount.
+// from origin so the prefixed form does not double-prefix). TypeSafe/custom
+// use /v1/models under the configured baseUrl; custom omits Bearer auth when
+// no optional token is stored.
 const probeUrl = (provider: { kind: string; baseUrl: string }): string =>
-  provider.kind === "typesafe"
+  provider.kind === "typesafe" || provider.kind === "custom"
     ? `${provider.baseUrl.replace(/\/+$/, "")}/v1/models`
     : `${new URL(provider.baseUrl).origin}/api/v1/auth/key`;
 
@@ -186,22 +185,23 @@ export function createJev(deps: JevDeps = {}) {
     const { config, error } = readConfig(ctx.stableRoot);
     const fail = (detail: string, latencyMs = 0): TestJevResult => ({ schemaVersion: 1, ok: false, detail, latencyMs });
     if (config === null) return fail(error ?? "Jev is not configured for this daemon");
+    const transport = JEV_TRANSPORTS[config.provider.kind];
     const read = readJevKeyFile(ctx.stableRoot, config.provider.kind);
-    if (!read.ok) {
+    if (!read.ok && !(read.reason === "missing" && transport?.keyRequired === false)) {
       if (read.reason === "permissions") return fail("key file is group/other-accessible — chmod 600 the jev key file");
       if (read.stage === "stat") return fail(`no key stored — set the ${KIND_LABEL[config.provider.kind] ?? config.provider.kind} key first`);
       return fail(`key file unreadable: ${read.error?.message}`);
     }
     // Preserve the auth probe's existing policy: it sends the trimmed stored
     // token to the provider; CLI/decision use additionally requires valid=true.
-    const key = read.key;
+    const key = read.ok ? read.key : undefined;
     const started = now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     const label0 = KIND_LABEL[config.provider.kind] ?? config.provider.kind;
     try {
       const response = await fetchImpl(probeUrl(config.provider), {
-        headers: { authorization: `Bearer ${key}` },
+        headers: key ? { authorization: `Bearer ${key}` } : {},
         signal: controller.signal,
       });
       const latencyMs = now() - started;
@@ -246,7 +246,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 export type SupervisionGate =
-  | { ok: true; provider: JevProviderValue; authorization: string }
+  | { ok: true; provider: JevProviderValue; authorization?: string }
   | { ok: false; reason: string };
 
 /** Fail-closed resolver for the supervision capability — config must exist,
@@ -268,6 +268,9 @@ export function resolveSupervision(stableRoot: string): SupervisionGate {
   const transport = JEV_TRANSPORTS[config.provider.kind];
   if (transport === undefined) return { ok: false, reason: "jev-provider-unsupported" };
   const readKey = readJevKeyFile(stableRoot, config.provider.kind);
+  if (!readKey.ok && readKey.reason === "missing" && transport.keyRequired === false) {
+    return { ok: true, provider: config.provider };
+  }
   if (!readKey.ok) {
     if (readKey.reason === "permissions") return { ok: false, reason: "jev-key-permissions" };
     return { ok: false, reason: readKey.stage === "stat" ? "jev-key-missing" : "jev-key-unreadable" };
@@ -301,7 +304,7 @@ export interface JevDecisionEnvelope {
  *  text — never key material, never the request body. */
 export async function askJevDecision(
   provider: JevProviderValue,
-  authorization: string,
+  authorization: string | undefined,
   request: JevDecisionRequest,
   opts: { fetchImpl?: typeof fetch; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<JevDecisionEnvelope> {
@@ -366,7 +369,7 @@ export async function askJevDecision(
     try {
       response = await fetchImpl(endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization },
+        headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) },
         body: JSON.stringify(body),
         signal: controller.signal,
       });

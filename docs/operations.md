@@ -754,19 +754,23 @@ report BLOCKED; keep ownership and evidence before handing off.
 ### Jev-assisted routing (optional)
 
 Jev is a bounded decision primitive — TypeSafe's System One, served through
-either provider kind: `openrouter` (the OpenRouter Decisions API with the
-pinned model `typesafe/jev-1.13`) or `typesafe` (the first-party System One
+three provider kinds: `openrouter` (the OpenRouter Decisions API with the
+pinned model `typesafe/jev-1.13`), `typesafe` (the first-party System One
 API at `https://api.typesafe.ai/v1/systemone` with the pinned model
 `jev-1.13.0`; `baseUrl` may point at a custom https endpoint/proxy carrying
-an origin+path prefix). It is
+an origin+path prefix), or `custom` (a Jev-compatible
+`POST {baseUrl}/v1/systemone`, including LM Studio 0.4.26 or newer, using the
+exact loaded decision-model ID). Custom endpoints may use HTTP only on
+loopback; remote endpoints require HTTPS. It is
 **not** an ACP provider and never becomes an agent seat; it answers one typed
 choice question over a caller-supplied state and returns a calibrated answer.
 It runs through explicit `route-decide` or one admitted `slp_seat_create`
 executor — never in a background loop, a schedule, or inside `prepare`.
 
 Configuration is per daemon, via the SLP Manager's **Jev** card
-(`<daemonHome>/slp-runtime/state/jev.json` + a write-only `jev-<kind>.key`,
-0600 — `jev-openrouter.key` or `jev-typesafe.key` per the selected kind).
+(`<daemonHome>/slp-runtime/state/jev.json` + an optional write-only
+`jev-<kind>.key`, 0600). OpenRouter and TypeSafe require the matching key;
+`custom` uses `jev-custom.key` only when the endpoint requires bearer auth.
 All toggles default off, evaluated at preparation time — toggling
 never mutates running seats, and disabling keeps the stored key. Two modes:
 
@@ -797,8 +801,8 @@ routing threshold. Receipts prove consistency, not authenticity. In armed
 mode the reason trail is that recorded distribution, not Lead prose; in
 shadow mode the Lead's prose rationale still applies alongside the receipt.
 
-Every failure is closed: missing config/key, an OpenRouter or TypeSafe
-outage, timeout, empty eligible set, out-of-set choice or stale catalog hash
+Every failure is closed: missing config/required key, provider outage,
+timeout, empty eligible set, out-of-set choice or stale catalog hash
 all refuse rather than guess. A decline emits its receipt and exits nonzero —
 the pool is Human-owned, so escalate rather than retry. Controlled
 degradation: while armed an outage blocks only the dependent delegation; the

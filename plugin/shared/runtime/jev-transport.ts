@@ -3,7 +3,7 @@
 export const JEV_DEFAULT_BASE_URL = "https://openrouter.ai";
 export const JEV_DEFAULT_MODEL = "typesafe/jev-1.13";
 
-export type JevProviderKind = "openrouter" | "typesafe";
+export type JevProviderKind = "openrouter" | "typesafe" | "custom";
 interface JevTransport {
   endpoint: string;
   defaultBaseUrl: string;
@@ -12,6 +12,8 @@ interface JevTransport {
   baseUrlPathAllowed: (path: string) => boolean;
   baseUrlHint: string;
   requestExtras: Record<string, unknown>;
+  keyRequired: boolean;
+  allowHttpLoopback: boolean;
 }
 
 export const JEV_TRANSPORTS: Record<JevProviderKind, JevTransport> = {
@@ -23,6 +25,8 @@ export const JEV_TRANSPORTS: Record<JevProviderKind, JevTransport> = {
     baseUrlPathAllowed: path => path === "" || path === "/api/v1",
     baseUrlHint: "a bare https origin or the documented prefixed form …/api/v1 (no other path, no query)",
     requestExtras: { provider: { allow_fallbacks: false } },
+    keyRequired: true,
+    allowHttpLoopback: false,
   },
   typesafe: {
     endpoint: "/v1/systemone",
@@ -32,8 +36,27 @@ export const JEV_TRANSPORTS: Record<JevProviderKind, JevTransport> = {
     baseUrlPathAllowed: () => true,
     baseUrlHint: "a bare https origin or an origin+path prefix (custom endpoint, no query)",
     requestExtras: {},
+    keyRequired: true,
+    allowHttpLoopback: false,
+  },
+  custom: {
+    endpoint: "/v1/systemone",
+    defaultBaseUrl: "http://localhost:1234",
+    modelPattern: /^[^\s\x00-\x1f\x7f]{1,512}$/,
+    modelHint: "the loaded decision model id",
+    baseUrlPathAllowed: () => true,
+    baseUrlHint: "an HTTPS origin or origin+path prefix; loopback HTTP is also allowed (no query)",
+    requestExtras: {},
+    keyRequired: false,
+    allowHttpLoopback: true,
   },
 };
+
+export function jevBaseUrlProtocolAllowed(kind: JevProviderKind, url: URL): boolean {
+  if (url.protocol === "https:") return true;
+  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  return JEV_TRANSPORTS[kind].allowHttpLoopback && url.protocol === "http:" && loopback;
+}
 
 // Assemble detector-matching literals from fragments so source files do not
 // themselves look like credentials. Order and regex flags are contractual.

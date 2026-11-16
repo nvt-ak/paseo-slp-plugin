@@ -464,7 +464,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     }
   };
   const keyStamps = (): string =>
-    ["openrouter", "typesafe"].map(kind => statStamp(jevKeyPath(stableRoot, kind))).join("|");
+    ["openrouter", "typesafe", "custom"].map(kind => statStamp(jevKeyPath(stableRoot, kind))).join("|");
 
   // The ONE gate-down reaction — every detection point funnels through
   // observeGate(). Purge = flag `capture-paused` + clear bodies on EVERY

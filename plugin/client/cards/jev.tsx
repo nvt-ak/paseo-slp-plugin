@@ -26,10 +26,11 @@ import { Badge, Button, Card, ChipSelect, Field, styles, SwitchRow } from "../ui
 export const JEV_KIND_DEFAULT = {
   openrouter: { model: "typesafe/jev-1.13", baseUrl: "https://openrouter.ai", keyLabel: "OpenRouter API key", keyFile: "jev-openrouter.key", keyPlaceholder: "sk-or-v1-…" },
   typesafe: { model: "jev-1.13.0", baseUrl: "https://api.typesafe.ai", keyLabel: "TypeSafe API key", keyFile: "jev-typesafe.key", keyPlaceholder: "ts-…" },
+  custom: { model: "", baseUrl: "http://localhost:1234", keyLabel: "Custom API token", keyFile: "jev-custom.key", keyPlaceholder: "Optional for LM Studio" },
 } as const;
 // Display names for the key/test actions — they name the SAVED provider the
 // daemon will actually call, never the dirty draft pick.
-export const JEV_KIND_LABEL = { openrouter: "OpenRouter", typesafe: "TypeSafe" } as const;
+export const JEV_KIND_LABEL = { openrouter: "OpenRouter", typesafe: "TypeSafe", custom: "Custom" } as const;
 
 type JevKind = keyof typeof JEV_KIND_DEFAULT;
 
@@ -106,7 +107,9 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
     if (jevDirty) return;
     setJevEnabledOn(jevView?.enabled === true);
     setJevRoutingOn(jevView?.capabilities?.routing === true);
-    const kind = jevView?.provider?.kind === "typesafe" ? "typesafe" : "openrouter";
+    const kind = jevView?.provider?.kind === "typesafe" || jevView?.provider?.kind === "custom"
+      ? jevView.provider.kind
+      : "openrouter";
     setJevKind(kind);
     setJevModel(jevView?.provider?.model ?? JEV_KIND_DEFAULT[kind].model);
     setJevBaseUrl(jevView?.provider?.baseUrl ?? JEV_KIND_DEFAULT[kind].baseUrl);
@@ -307,6 +310,8 @@ export function JevCard({ colors, target, jev }: {
   target: TargetValue | null;
   jev: JevCardState;
 }) {
+  const savedKind = jev.view?.provider?.kind ?? jev.kind;
+  const keyOptional = savedKind === "custom";
   return (
     <Card
       colors={colors}
@@ -377,12 +382,13 @@ export function JevCard({ colors, target, jev }: {
             {jev.dirty ? <Badge colors={colors} label="Apply before key actions" tone="draft" /> : null}
           </View>
           <Text style={[styles.fieldLabel, { color: colors.foregroundMuted }]}>Provider</Text>
-          <ChipSelect<"openrouter" | "typesafe">
+          <ChipSelect<"openrouter" | "typesafe" | "custom">
             colors={colors}
             value={jev.kind}
             options={[
               { label: "OpenRouter", value: "openrouter" },
               { label: "TypeSafe (first-party)", value: "typesafe" },
+              { label: "Custom / LM Studio", value: "custom" },
             ]}
             disabled={!jev.fresh || !target || jev.busy}
             onChange={next => {
@@ -393,12 +399,14 @@ export function JevCard({ colors, target, jev }: {
             <Field
               colors={colors}
               label="Model"
-              hint={jev.kind === "typesafe"
+              hint={jev.kind === "custom"
+                ? "Exact ID of the loaded decision model"
+                : jev.kind === "typesafe"
                 ? "Pinned versioned id (jev-<semver>) — aliases like jev-latest are rejected"
                 : "Pinned <owner>/jev-<version> id — aliases like jev-latest are rejected"}
               value={jev.model}
               onChangeText={text => { jev.setModel(text); }}
-              placeholder={JEV_KIND_DEFAULT[jev.kind].model}
+              placeholder={jev.kind === "custom" ? "your-decision-model" : JEV_KIND_DEFAULT[jev.kind].model}
               disabled={!jev.fresh || !target || jev.busy}
             />
             {jev.modelError ? (
@@ -413,7 +421,7 @@ export function JevCard({ colors, target, jev }: {
               label={jev.baseUrl.trim() !== "" && jev.baseUrl.trim() !== JEV_KIND_DEFAULT[jev.kind].baseUrl
                 ? "Base URL (custom)"
                 : "Base URL"}
-              hint={`POST ${(jev.baseUrl.trim() === "" ? JEV_KIND_DEFAULT[jev.kind].baseUrl : jev.baseUrl.trim()).replace(/\/+$/, "")}${jev.kind === "typesafe" ? "/v1/systemone" : "/api/alpha/decisions"}${jev.kind === "typesafe" ? " — an origin+path prefix mounts a custom endpoint/proxy" : " — bare origin or the documented …/api/v1 prefixed form"}`}
+              hint={`POST ${(jev.baseUrl.trim() === "" ? JEV_KIND_DEFAULT[jev.kind].baseUrl : jev.baseUrl.trim()).replace(/\/+$/, "")}${jev.kind === "openrouter" ? "/api/alpha/decisions" : "/v1/systemone"}${jev.kind === "custom" ? " — loopback HTTP is allowed; remote hosts require HTTPS" : jev.kind === "typesafe" ? " — an origin+path prefix mounts a custom endpoint/proxy" : " — bare origin or the documented …/api/v1 prefixed form"}`}
               value={jev.baseUrl}
               onChangeText={text => { jev.setBaseUrl(text); }}
               placeholder={JEV_KIND_DEFAULT[jev.kind].baseUrl}
@@ -477,8 +485,8 @@ export function JevCard({ colors, target, jev }: {
           ) : null}
           <Field
             colors={colors}
-            label={`${JEV_KIND_LABEL[jev.view.provider?.kind ?? jev.kind]} API key`}
-            hint={`Stored at slp-runtime/state/${JEV_KIND_DEFAULT[jev.view.provider?.kind ?? jev.kind].keyFile} (0600) — never shown back; enter a new key to replace it`}
+            label={keyOptional ? `${JEV_KIND_LABEL[savedKind]} API token (optional)` : `${JEV_KIND_LABEL[savedKind]} API key`}
+            hint={`Stored at slp-runtime/state/${JEV_KIND_DEFAULT[savedKind].keyFile} (0600) — never shown back; ${keyOptional ? "LM Studio works without it unless server authentication is enabled" : "enter a new key to replace it"}`}
             value={jev.keyInput}
             onChangeText={text => { jev.setKeyInput(text); }}
             placeholder={JEV_KIND_DEFAULT[jev.view.provider?.kind ?? jev.kind].keyPlaceholder}
@@ -506,7 +514,7 @@ export function JevCard({ colors, target, jev }: {
             <Button
               colors={colors}
               label={jev.testBusy ? "Testing…" : `Test ${JEV_KIND_LABEL[jev.view.provider?.kind ?? jev.kind]} connection`}
-              disabled={!jev.fresh || !target || jev.testBusy || jev.dirty || jev.view?.hasKey !== true || jev.keyInput.trim() !== ""}
+              disabled={!jev.fresh || !target || jev.testBusy || jev.dirty || (!keyOptional && jev.view?.hasKey !== true) || jev.keyInput.trim() !== ""}
               onPress={() => void jev.runTest()}
             />
           </View>

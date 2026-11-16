@@ -1,5 +1,5 @@
 export interface JevProvider {
-  kind: 'openrouter' | 'typesafe';
+  kind: 'openrouter' | 'typesafe' | 'custom';
   baseUrl?: string;
   model: string;
   endpoint: string;
@@ -20,7 +20,7 @@ export interface JevAnswer {
 }
 export interface JevRequest {
   provider: JevProvider;
-  key: string;
+  key?: string;
   state: unknown;
   questions: Record<string, JevQuestion>;
   context?: Record<string, unknown>;
@@ -98,7 +98,7 @@ import type { RuntimeError } from './types.ts';
 //   { schemaVersion: 1,
 //     enabled: boolean,
 //     capabilities: { routing: boolean, ...future bools },   // only when enabled
-//     provider: { kind: "openrouter"|"typesafe", baseUrl?, model } }  // only when enabled
+//     provider: { kind: "openrouter"|"typesafe"|"custom", baseUrl?, model } }  // only when enabled
 // Key: <daemonHome>/slp-runtime/state/jev-<kind>.key   mode must be *00
 //
 // TypeSafe first-party mapping (verified 2026-09-21 against the official API
@@ -139,11 +139,17 @@ import type { RuntimeError } from './types.ts';
 // ASSUMPTION: response fields `id`, `provider`, `usage` are optional in
 // practice (required in the OpenAPI) — the receipt records them when present
 // and tolerates their absence rather than failing an otherwise valid answer.
+//
+// Custom mapping: Jev-compatible System One endpoints, including LM Studio
+// 0.4.26+, use POST {baseUrl}/v1/systemone with an operator-selected loaded
+// decision-model ID. Loopback HTTP is permitted for a local server; remote
+// endpoints require HTTPS. Bearer auth is optional and omitted when no
+// jev-custom.key exists.
 
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { hash } from './package.ts';
-import { JEV_TRANSPORTS as transports, assertRedacted as checkRedaction, sanitizeRemoteText } from "../../../shared/runtime/jev-transport.ts";
+import { JEV_TRANSPORTS as transports, assertRedacted as checkRedaction, jevBaseUrlProtocolAllowed, sanitizeRemoteText } from "../../../shared/runtime/jev-transport.ts";
 export { JEV_DEFAULT_BASE_URL, JEV_DEFAULT_MODEL, credentialShaped, sanitizeRemoteText } from "../../../shared/runtime/jev-transport.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -211,7 +217,9 @@ export function readJevConfig(home: string): JevConfig | null {
   } catch {
     throw jevError('jev-config-invalid', `Jev config at ${path}: provider.baseUrl is not a URL`);
   }
-  if (parsedUrl.protocol !== 'https:') throw jevError('jev-config-invalid', `Jev config at ${path}: provider.baseUrl must be https`);
+  if (!jevBaseUrlProtocolAllowed(parsed.provider.kind as JevProvider['kind'], parsedUrl)) {
+    throw jevError('jev-config-invalid', `Jev config at ${path}: provider.baseUrl must use https; loopback http is allowed only for custom providers`);
+  }
   const urlPath = parsedUrl.pathname.replace(/\/+$/, '');
   if (!transport.baseUrlPathAllowed(urlPath) || parsedUrl.search !== '' || parsedUrl.hash !== '') {
     throw jevError('jev-config-invalid', `Jev config at ${path}: provider.baseUrl must be ${transport.baseUrlHint}`);
@@ -227,10 +235,11 @@ export function readJevConfig(home: string): JevConfig | null {
   };
 }
 
-export function readJevKey(home: string, kind: string) {
+export function readJevKey(home: string, kind: string, { optional = false } = {}): string | undefined {
   const path = jevKeyPath(home, kind);
   const observed = readJevKeyFile(join(home, 'slp-runtime'), kind);
   if (!observed.ok) {
+    if (observed.reason === 'missing' && optional) return undefined;
     if (observed.reason === 'missing') throw jevError('jev-key-missing', `Jev ${kind} key missing: expected ${path} (0600) — set it via the SLP Manager Jev card`);
     if (observed.reason === 'not-regular') throw jevError('jev-key-invalid', `Jev ${kind} key at ${path} must be a regular file`);
     if (observed.reason === 'permissions') {
@@ -258,8 +267,9 @@ export function resolveJev(home: string, capability: string, { allowShadow = fal
   if (!config.enabled) throw jevError('jev-disabled', 'Jev is disabled for this daemon (jev.enabled=false)');
   const armed = config.capabilities[capability] === true;
   if (!armed && !allowShadow) throw jevError('jev-capability-off', `Jev capability "${capability}" is not enabled for this daemon`);
-  const key = readJevKey(home, config.provider.kind);
-  const endpoint = config.provider.baseUrl.replace(/\/+$/, '') + transports[config.provider.kind].endpoint;
+  const transport = transports[config.provider.kind];
+  const key = readJevKey(home, config.provider.kind, { optional: !transport.keyRequired });
+  const endpoint = config.provider.baseUrl.replace(/\/+$/, '') + transport.endpoint;
   return { provider: { ...config.provider, endpoint }, key, armed };
 }
 
@@ -414,14 +424,14 @@ const httpError = async (response: Response) => {
 // HTTP delivery owns timeout creation, transport error normalization and the
 // retry budget. Successful bodies stay outside this seam: malformed JSON or
 // typed answers must fail once, never trigger another request.
-async function postDecision(provider: JevProvider, key: string, body: unknown, { fetchImpl, timeoutMs, retries }: Required<Pick<JevOptions, 'fetchImpl' | 'timeoutMs' | 'retries'>> ) {
+async function postDecision(provider: JevProvider, key: string | undefined, body: unknown, { fetchImpl, timeoutMs, retries }: Required<Pick<JevOptions, 'fetchImpl' | 'timeoutMs' | 'retries'>> ) {
   let lastError;
   for (let attempt = 1; attempt <= retries + 1; attempt += 1) {
     let response;
     try {
       response = await fetchImpl(provider.endpoint, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
         body: JSON.stringify(body),
         signal: (AbortSignal as unknown as { timeout(ms: number): AbortSignal }).timeout(timeoutMs),
       });

@@ -192,6 +192,49 @@ test('the typesafe kind resolves /v1/systemone with its own model pin and sends 
   assert.throws(() => verifyReceipt({ ...receipt, provider: { kind: 'openrouter', endpoint: receipt.provider.endpoint } }), /pinned Jev model/);
 });
 
+test('the custom kind supports an LM Studio decision model without a required API key', async t => {
+  const { repo, home } = fixture(t);
+  catalogFixture(repo);
+  jevHome(home, { key: null, config: {
+    schemaVersion: 1, enabled: true, capabilities: { routing: true },
+    provider: { kind: 'custom', baseUrl: 'http://localhost:1234', model: 'turintech/kev-9b-artemis' },
+  } });
+  const { provider, key } = resolveJev(home, 'routing');
+  assert.equal(provider.endpoint, 'http://localhost:1234/v1/systemone');
+  assert.equal(key, undefined);
+  const calls = [];
+  const result = await routeDecide({ repository: repo, brief: 'route this local task' }, {
+    home,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return { ok: true, json: async () => ({
+        model: 'turintech/kev-9b-artemis',
+        answers: choiceAnswer('luna-code'),
+        usage: { input_tokens: 10, output_tokens: 5 },
+      }) };
+    },
+  });
+  assert.equal(result.optionId, 'luna-code');
+  assert.equal(calls[0].url, 'http://localhost:1234/v1/systemone');
+  assert.equal(calls[0].init.headers.authorization, undefined);
+  assert.equal(result.decision.provider.kind, 'custom');
+  assert.equal(verifyReceipt(result.decision), true);
+});
+
+test('custom Jev endpoints allow loopback HTTP but reject insecure remote hosts', t => {
+  const { home } = fixture(t);
+  jevHome(home, { key: null, config: {
+    schemaVersion: 1, enabled: true, capabilities: { routing: true },
+    provider: { kind: 'custom', baseUrl: 'http://127.0.0.1:1234', model: 'local-decision-model' },
+  } });
+  assert.equal(readJevConfig(home).provider.baseUrl, 'http://127.0.0.1:1234');
+  jevHome(home, { key: null, config: {
+    schemaVersion: 1, enabled: true, capabilities: { routing: true },
+    provider: { kind: 'custom', baseUrl: 'http://models.example.com', model: 'local-decision-model' },
+  } });
+  assert.throws(() => readJevConfig(home), /https|loopback/);
+});
+
 test('key file must be regular, 0600-class and non-empty', t => {
   const { home } = fixture(t);
   jevHome(home, { keyMode: 0o644 });

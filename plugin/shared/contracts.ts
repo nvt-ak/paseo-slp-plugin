@@ -9,7 +9,7 @@ import { presetOptionError } from "./runtime/peer-presets.ts";
 
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
-import { JEV_TRANSPORTS } from "./runtime/jev-transport.ts";
+import { JEV_TRANSPORTS, jevBaseUrlProtocolAllowed, type JevProviderKind } from "./runtime/jev-transport.ts";
 import { swe2ModelPattern } from "./runtime/model-constraints.ts";
 import { FAMILY_IDS, OWNED_PROVIDER_ID_RE, PROVIDER_EXTENDS_IDS, ROLES, persistedProviderIds, persistedFamilyIds, familyFromProviderId, familyUsesRegistration } from "./runtime/families.ts";
 
@@ -378,27 +378,35 @@ export const SetPeerPoolOutput = z.object({
  *  baseUrl accepts the bare origin or the documented prefixed form …/api/v1.
  *  typesafe (first-party, verified against docs.typesafe.ai): model is a
  *  pinned bare `jev-<semver>` id; baseUrl accepts a bare https origin or an
- *  origin+path prefix (custom endpoint/proxy). Both require https and reject
- *  query/hash (parity with plugin/server/runtime/cli/jev.ts readJevConfig); absent baseUrl → the
- *  kind's default origin. */
-const jevBaseUrl = (allowPath: (path: string) => boolean) =>
+ *  origin+path prefix (custom endpoint/proxy). custom uses the same System One
+ *  wire shape with an exact loaded model id; it permits HTTP only on loopback.
+ *  Every kind rejects query/hash (parity with plugin/server/runtime/cli/jev.ts
+ *  readJevConfig); absent baseUrl → the kind's default origin. */
+const jevBaseUrl = (kind: JevProviderKind) =>
   z.string().min(1).max(512)
     .refine(s => {
       try {
         const u = new URL(s);
-        return u.protocol === "https:" && allowPath(u.pathname.replace(/\/+$/, "")) && u.search === "" && u.hash === "";
+        return jevBaseUrlProtocolAllowed(kind, u)
+          && JEV_TRANSPORTS[kind].baseUrlPathAllowed(u.pathname.replace(/\/+$/, ""))
+          && u.search === "" && u.hash === "";
       } catch { return false; }
     });
 export const JevProvider = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("openrouter"),
-    baseUrl: jevBaseUrl(JEV_TRANSPORTS.openrouter.baseUrlPathAllowed).default(JEV_TRANSPORTS.openrouter.defaultBaseUrl),
+    baseUrl: jevBaseUrl("openrouter").default(JEV_TRANSPORTS.openrouter.defaultBaseUrl),
     model: z.string().regex(JEV_TRANSPORTS.openrouter.modelPattern),
   }).strict(),
   z.object({
     kind: z.literal("typesafe"),
-    baseUrl: jevBaseUrl(JEV_TRANSPORTS.typesafe.baseUrlPathAllowed).default(JEV_TRANSPORTS.typesafe.defaultBaseUrl),
+    baseUrl: jevBaseUrl("typesafe").default(JEV_TRANSPORTS.typesafe.defaultBaseUrl),
     model: z.string().regex(JEV_TRANSPORTS.typesafe.modelPattern),
+  }).strict(),
+  z.object({
+    kind: z.literal("custom"),
+    baseUrl: jevBaseUrl("custom").default(JEV_TRANSPORTS.custom.defaultBaseUrl),
+    model: z.string().regex(JEV_TRANSPORTS.custom.modelPattern),
   }).strict(),
 ]);
 /** Per-daemon Jev config — all toggles default off; capabilities is a bool
