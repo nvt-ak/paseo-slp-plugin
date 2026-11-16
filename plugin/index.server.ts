@@ -7,7 +7,7 @@ import { deliveryTimelineItem } from "./server/delivered-input.ts";
 import type { PluginServerContribution } from "@getpaseo/plugin/server";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { activate, reconcile, deactivate, status, localTarget, catalog, setLanguage, getRoleRouting, setRoleRouting, getPeerPool, setPeerPool, getJev, setJev, setJevKey, testJev, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "./shared/contracts.ts";
+import { activate, reconcile, deactivate, status, localTarget, catalog, setLanguage, getRoleRouting, setRoleRouting, getPeerPool, setPeerPool, getJev, getRoutingObservations, setJev, setJevKey, testJev, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "./shared/contracts.ts";
 import { disableSupervisionNotifications, getSupervision, getSupervisionStatus, setSupervision } from "./shared/supervision.ts";
 import { enforcementStatus, enforcementRecoverLock, enforcementRuntimePin } from "./shared/enforcement.ts";
 import type { Manager } from "./shared/contracts.ts";
@@ -31,6 +31,7 @@ import { createEnforcement } from "./server/enforcement.ts";
 import { recoverLockView } from "./server/desk-recovery.ts";
 import { readRuntimePinView } from "./server/runtime-pin.ts";
 import { createDeskBridge } from "./server/desk-bridge.ts";
+import { createRoutingObservability } from "./server/routing-observability.ts";
 import { getWorkspaceWorkflow } from "./shared/workflow-view.ts";
 import { readWorkspaceWorkflow } from "./server/workflow-view.ts";
 import type { TaskHostApi } from "./server/desk-task-execution-host.ts";
@@ -87,7 +88,12 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   // Jev (OpenRouter Decisions) — per-daemon config/key under slp-runtime/state;
   // test-jev is the only handler that touches the network (explicit action).
   const jev = createJev();
+  const routingObservability = createRoutingObservability();
   server.handle(getJev, input => jev.getJev(input));
+  server.handle(getRoutingObservations, input => {
+    const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
+    return routingObservability.read(home.stableRoot);
+  });
   server.handle(setJev, input => jev.setJev(input));
   server.handle(setJevKey, input => jev.setJevKey(input));
   server.handle(testJev, input => jev.testJev(input));
@@ -156,6 +162,7 @@ export default function contribute(server: Parameters<PluginServerContribution>[
     paseoRef: { current: null },
     taskHost: () => taskApi,
     formationWorkspace: () => taskApi,
+    routingObservation: routingObservability.record,
   });
   void deskBridge.start();
   const enforcement = createEnforcement({

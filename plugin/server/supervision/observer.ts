@@ -76,11 +76,14 @@ const CASE_LIFE_MS = 24 * 60 * 60 * 1000;
 const RING_MAX = 200;
 const RING_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const SDK_TIMEOUT_MS = 15_000;
-// Parity with the shared Jev helper's default bound (5s, same as
-// plugin/server/runtime/cli/jev.ts) — the deadline covers the whole request including the body
-// read; a longer observer-only override would silently widen the cost of a
-// stalled provider.
-const HTTP_TIMEOUT_MS = 5_000;
+// Remote Jev keeps the shared helper's 5s bound. A custom endpoint is often a
+// local model: connection probes are fast, but real multi-axis assessments can
+// take materially longer than a trivial inference. Bound those requests at
+// 30s while keeping the limit finite and single-shot.
+const REMOTE_HTTP_TIMEOUT_MS = 5_000;
+const CUSTOM_HTTP_TIMEOUT_MS = 30_000;
+export const supervisionAssessmentTimeoutMs = (provider: { kind: string }): number =>
+  provider.kind === "custom" ? CUSTOM_HTTP_TIMEOUT_MS : REMOTE_HTTP_TIMEOUT_MS;
 // A running Supervisor is not prompted (the host would interrupt its turn);
 // the alert is re-checked with backoff until the Supervisor is idle or the
 // case expires.
@@ -304,7 +307,10 @@ export interface ObserverDeps {
   gate?: (stableRoot: string) => SupervisionGate;
   ask?: typeof askJevDecision;
   localGate?: (evidence: EvidencePayload) => string | null;
+  /** Explicit test/operator override; otherwise the provider-aware bound applies. */
   httpTimeoutMs?: number;
+  /** Redacted structured diagnostics. Logging failures never affect observation. */
+  log?: (line: string) => void;
   deferRetryMs?: number;
   recipientProbeMs?: number;
 }
@@ -316,7 +322,8 @@ export function createSupervisionObserver(deps: ObserverDeps) {
   const gateOf = deps.gate ?? resolveSupervision;
   const ask = deps.ask ?? askJevDecision;
   const evidenceGate = deps.localGate ?? localGate;
-  const httpTimeoutMs = deps.httpTimeoutMs ?? HTTP_TIMEOUT_MS;
+  const httpTimeoutOverride = deps.httpTimeoutMs;
+  const log = deps.log ?? console.warn;
   const deferMin = deps.deferRetryMs ?? DEFER_RETRY_MIN_MS;
   const probeMs = deps.recipientProbeMs ?? RECIPIENT_PROBE_MS;
   // Live cases pin their attempt records (the no-repeat authority); `cases`
@@ -381,6 +388,28 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     if (!diagnostics.reasons.includes(reason) && diagnostics.reasons.length < MAX_DIAGNOSTIC_REASONS) {
       diagnostics.reasons.push(reason);
     }
+  };
+  const logAssessmentFailure = (input: {
+    caseId: string;
+    provider: { kind: string; baseUrl: string; model: string };
+    code: string;
+    timeoutMs: number;
+    elapsedMs: number;
+  }): void => {
+    let endpointOrigin = "invalid";
+    try { endpointOrigin = new URL(input.provider.baseUrl).origin; } catch { /* validated upstream; stay redacted on drift */ }
+    try {
+      log(`[slp-supervision] ${JSON.stringify({
+        event: "assessment-failed",
+        caseId: input.caseId,
+        providerKind: input.provider.kind,
+        model: input.provider.model,
+        endpointOrigin,
+        code: input.code,
+        timeoutMs: input.timeoutMs,
+        elapsedMs: input.elapsedMs,
+      })}`);
+    } catch { /* observability must never gate supervision */ }
   };
 
   // --- config + gate reads (mtime-cached; hooks must stay cheap) -----------
@@ -1658,10 +1687,12 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     if (!gateNow.ok) { gateClose(item, gateNow.reason); return; }
     if (basisStale()) { item.dirty = true; return; }
     item.assessments += 1;
+    const assessmentTimeoutMs = httpTimeoutOverride ?? supervisionAssessmentTimeoutMs(gateNow.provider);
+    const assessmentStartedAt = Date.now();
     let assessment: { answers: Answers; model: string; usage: { input_tokens: number; output_tokens: number } | null } | null = null;
     let failed = "jev-request-failed";
     try {
-      const envelope = await ask(gateNow.provider, gateNow.authorization, { state: payload, questions }, { timeoutMs: httpTimeoutMs, signal });
+      const envelope = await ask(gateNow.provider, gateNow.authorization, { state: payload, questions }, { timeoutMs: assessmentTimeoutMs, signal });
       const parsed = parseAssessmentResponse(envelope.raw, gateNow.provider, questions);
       if (parsed !== null) assessment = parsed;
       else failed = "jev-response-invalid";
@@ -1689,6 +1720,13 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       // Credential-guard refusals are permanent — close immediately.
       item.dirty = false;
       item.disposition = "unknown";
+      logAssessmentFailure({
+        caseId: item.id,
+        provider: gateNow.provider,
+        code: failed,
+        timeoutMs: assessmentTimeoutMs,
+        elapsedMs: Math.max(0, Date.now() - assessmentStartedAt),
+      });
       if (failed === VISIBILITY.credentialGuard) { closeCase(item, "unknown", VISIBILITY.credentialGuard); return; }
       if (item.assessments >= MAX_ASSESSMENTS) item.exhausted = true;
       recordRing(item, stateOf(item), failed);

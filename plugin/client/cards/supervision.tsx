@@ -587,7 +587,7 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
         ) : (
           <>
             {summary.issues.length === 0 ? (
-              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No open issues.</Text>
+              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No confirmed findings.</Text>
             ) : summary.issues.map(issue => (
               <Notice key={issue.fingerprint} colors={colors} tone="warn">
                 <Text style={[styles.checkTitle, { color: colors.foreground }]}>

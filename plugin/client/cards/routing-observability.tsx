@@ -1,0 +1,74 @@
+import { Text, View } from "react-native";
+import { useTargetSnapshot } from "../target-async.ts";
+import type {
+  GetRoutingObservationsRequest,
+  GetRoutingObservationsResult,
+  RoutingObservationValue,
+  TargetValue,
+} from "../../shared/contracts.ts";
+import type { Colors } from "../ui-kit.tsx";
+import { Badge, Button, Card, KV, styles } from "../ui-kit.tsx";
+
+export function useRoutingObservability({ target, targetKey, callGet }: {
+  target: TargetValue | null;
+  targetKey: string | null;
+  callGet: (input: GetRoutingObservationsRequest) => Promise<GetRoutingObservationsResult>;
+}) {
+  const snapshot = useTargetSnapshot(target, targetKey,
+    target => callGet({ schemaVersion: 1, target }), "routing-observability");
+  return {
+    data: snapshot.data,
+    error: snapshot.error,
+    loaded: snapshot.loaded,
+    fresh: snapshot.fresh,
+    refresh: () => target ? snapshot.reload(target) : Promise.resolve(null),
+  };
+}
+
+export type RoutingObservabilityState = ReturnType<typeof useRoutingObservability>;
+
+export function routingObservationLabel(row: RoutingObservationValue): string {
+  if (row.state === "issued") return row.mode === "shadow" ? "Shadow JEV request issued" : "Armed JEV request issued";
+  if (row.state === "declined") return "JEV declined routing";
+  if (row.state === "mismatch") return "Lead choice differs from armed JEV";
+  if (row.state === "failed") return row.jev === "not-consulted" ? "Routing failed" : "JEV routing failed";
+  if (row.mode === "armed") return "Armed JEV selected";
+  if (row.mode === "shadow") return "Shadow JEV consulted; Lead selected";
+  if (row.origin === "unique") return "Single eligible route selected";
+  return "Lead selected without JEV";
+}
+
+const tone = (row: RoutingObservationValue): "good" | "draft" | "bad" | "neutral" =>
+  row.state === "selected" ? "good" : row.state === "issued" ? "draft" : row.state === "failed" || row.state === "declined" || row.state === "mismatch" ? "bad" : "neutral";
+
+export function RoutingObservabilityCard({ colors, activity }: {
+  colors: Colors;
+  activity: RoutingObservabilityState;
+}) {
+  const rows = activity.data?.observations ?? [];
+  return <Card colors={colors} title="Routing activity"
+    subtitle="Redacted activity from the current plugin process. It resets on plugin or daemon restart; slp_operation_get remains the durable evidence source."
+    trailing={<Button colors={colors} label="Refresh" disabled={!activity.loaded && !activity.error} onPress={() => { void activity.refresh(); }} />}>
+    {activity.error ? <View style={{ gap: 8 }}>
+      <Badge colors={colors} label="Activity read unavailable" tone="bad" />
+      <Text selectable style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{activity.error}</Text>
+    </View> : null}
+    {!activity.error && activity.data ? <>
+      <KV colors={colors} label="Process observation started" value={activity.data.processStartedAt} />
+      {rows.length === 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No automatic Peer routing has been observed in this plugin process.</Text> : null}
+      {rows.map(row => <View key={`${row.requestId}:${row.startedAt}`}
+        style={{ gap: 6, padding: 12, borderWidth: 1, borderRadius: 10, borderColor: colors.border, backgroundColor: colors.surface2 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <Badge colors={colors} label={routingObservationLabel(row)} tone={tone(row)} />
+          <Text selectable style={[styles.mono, styles.mutedSmall, { color: colors.foreground }]}>{row.requestId}</Text>
+        </View>
+        <KV colors={colors} label="Observed" value={row.updatedAt} />
+        <KV colors={colors} label="Mode / source" value={`${row.mode} / ${row.origin ?? "not selected"}`} />
+        <KV colors={colors} label="Route" value={row.optionId ?? "No option selected"} />
+        {row.thinkingOptionId ? <KV colors={colors} label="Thinking option" value={row.thinkingOptionId} /> : null}
+        {row.decisionReceiptSha256 ? <KV colors={colors} label="Decision receipt SHA-256" value={row.decisionReceiptSha256} /> : null}
+        {row.code ? <KV colors={colors} label="Diagnostic code" value={row.code} /> : null}
+      </View>)}
+    </> : !activity.error ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Loading routing activity…</Text> : null}
+  </Card>;
+}

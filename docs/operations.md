@@ -814,6 +814,25 @@ integrity remains the boundary. Typed output guarantees shape, not correctness.
 The Human's pool defines policy; neither Jev confidence nor a model label grants
 permission, supplies calibrated task fitness or replaces required review.
 
+#### Routing activity and diagnostics
+
+The Manager's **Routing / Jev** page shows a bounded, redacted activity list for
+ordinary automatic Peer formation observed by the current plugin process. A row
+distinguishes deterministic/Lead selection, shadow consultation, armed Jev
+selection, decline, mismatch and failure. It carries request id, mode, selected
+option/effort, decision-receipt sha and a bounded diagnostic code; it never
+carries assignment/brief text, caller or repository identity, credentials or a
+full Jev request/response. The same redacted rows are emitted as structured
+`[slp-routing]` plugin logs.
+
+This activity list is an operator convenience, not a second ledger. It resets
+when the plugin process or daemon restarts, and an exact operation replay emits
+no new row. Use `slp_operation_get` with the original `requestId` and
+`kind=seat-create` for the durable hash-chained evidence (`route-issued`,
+`route-selected`, `route-declined` or `route-mismatch`). Explicit CLI
+`route-decide` runs outside the plugin process and is represented by its own
+returned/persisted decision receipt, not this live Manager list.
+
 ### Communication supervision (optional)
 
 Supervision is a second opt-in capability, configured in the
@@ -877,7 +896,14 @@ External data and cost: shadow and notify send the brief, handback, the
 Lead's confirmed post-handback messages to this Peer, to its other direct
 Peers and to the Supervisor, and the Peer's confirmed sends to the
 configured Jev endpoint; unconfirmed sends go as ids only. Each assessment
-is a billable call (at most six per case). Provider coverage (per axis,
+is a billable call (at most six per case). Remote Jev assessments have a
+5-second response deadline; `custom` endpoints, including loopback local
+models, have a 30-second deadline. A timeout means that the assessment did not
+finish within that bound, not that the configured port is closed. Failed
+assessments write a `[slp-supervision]` structured plugin-log entry containing
+only case id, provider kind/model, endpoint origin, bounded error code,
+deadline and elapsed time. Credentials, endpoint paths, briefs, handbacks and
+message bodies are never logged. Provider coverage (per axis,
 from real observed timelines): Codex, Claude Code and Pi — brief, handback
 and Lead messages (Lead-role live runs not done yet); Devin — brief and
 handback only, because the Devin provider emits no result for its sends, so

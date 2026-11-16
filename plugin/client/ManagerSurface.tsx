@@ -19,7 +19,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, setJev, setJevKey, testJev, getPeerPool, setPeerPool, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "../shared/contracts.ts";
+import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, getRoutingObservations, setJev, setJevKey, testJev, getPeerPool, setPeerPool, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "../shared/contracts.ts";
 import { getSupervision, setSupervision } from "../shared/supervision.ts";
 import { FAMILY_IDS, FAMILY_LABEL, FAMILY_PICKER_ORDER } from "../shared/runtime/families.ts";
 import type { RoleName } from "../shared/runtime/families.ts";
@@ -92,6 +92,7 @@ import { useCatalogCache, useCatalogDemand } from "./catalog-demand.ts";
 import { useLanguageCard } from "./cards/language.ts";
 import { useRoutingCard, RoutingCard } from "./cards/routing.tsx";
 import { useJevCard, JevCard, JEV_KIND_DEFAULT, JEV_KIND_LABEL } from "./cards/jev.tsx";
+import { useRoutingObservability, RoutingObservabilityCard } from "./cards/routing-observability.tsx";
 import { useOmniRouteCard, OmniRouteCard } from "./cards/omniroute.tsx";
 import { usePeerPoolCard, PeerPoolCard } from "./cards/peer-pool.tsx";
 import { useSupervisionCard, SupervisionCard } from "./cards/supervision.tsx";
@@ -144,6 +145,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   const callGetRoleRouting = useRpc(getRoleRouting);
   const callSetRoleRouting = useRpc(setRoleRouting);
   const callGetJev = useRpc(getJev);
+  const callGetRoutingObservations = useRpc(getRoutingObservations);
   const callSetJev = useRpc(setJev);
   const callSetJevKey = useRpc(setJevKey);
   const callTestJev = useRpc(testJev);
@@ -347,6 +349,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
     callTestJev,
     update,
   });
+  const routingActivity = useRoutingObservability({ target, targetKey: key, callGet: callGetRoutingObservations });
 
   const omniRoute = useOmniRouteCard({
     target,
@@ -888,6 +891,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         <View style={[styles.pageStack, sectionShown("jev")]}>
         {pageHeader("jev", jev.dirty ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : undefined)}
         <JevCard colors={colors} target={target} jev={jev} />
+        <RoutingObservabilityCard colors={colors} activity={routingActivity} />
         </View>
       ) : null}
 

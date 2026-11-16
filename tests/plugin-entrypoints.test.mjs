@@ -264,6 +264,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'get-omniroute',
       'get-peer-pool',
       'get-role-routing',
+      'get-routing-observations',
       'get-supervision',
       'get-supervision-status',
       'get-workspace-workflow',

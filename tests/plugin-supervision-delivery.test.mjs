@@ -310,6 +310,7 @@ test('pickers: SLP agents from the app agent list, grouped by role; configured L
 });
 
 test('text: reasons, status line, findings summary and errors are plain English', () => {
+  assert.equal(describeReason('jev-timeout'), 'The Jev assessment exceeded its response deadline');
   assert.equal(describeReason('lead-not-seen-yet'), "Waiting to see this Lead — it starts when the Lead's next turn begins");
   assert.equal(describeReason('notify-delivery-store-corrupt'), 'The alert history file is damaged — alerts are blocked');
   assert.equal(describeReason('some-new-code'), 'Some new code');

@@ -306,6 +306,33 @@ async function realPeerFixture(t, mode, count = 2, family = 'codex', providerWar
   run:request=>runSeatCreate(row,request??input,deps)};
 }
 
+test('automatic Peer formation emits redacted routing observations only after durable phases', async t => {
+ const armed=fixture(t),events=[];
+ armed.deps.observeRouting=event=>events.push(event);
+ armed.deps.preflightPeer=async()=>null;
+ armed.deps.selectPeer=async(_row,_input,phase)=>{
+  phase('route-issued',{mode:'armed',catalogSha256:'a'.repeat(64)});
+  return {route:{optionId:'second',catalogSha256:'a'.repeat(64),decision:{sha256:'b'.repeat(64)}},
+   source:{repository:armed.root,catalogFile:'/pool',scope:'repository'},mode:'armed',modeSha256:'c'.repeat(64),origin:'jev'};
+ };
+ armed.deps.placement={assertCaller:async()=>{},inheritedSource:async()=>undefined,verifyCaller:async()=>{}};
+ const request={...armed.input,role:'peer'};
+ const out=await armed.run(request);assert.equal(out.state,'recorded',JSON.stringify(out));
+ assert.equal(out.phases.some(phase=>phase.name==='route-selected'),true);
+ assert.deepEqual(events.map(event=>event.state),['issued','selected']);
+ assert.equal(events[0].mode,'armed');assert.equal(events[1].origin,'jev');
+ assert.equal(events[1].optionId,'second');assert.equal(typeof events[1].decisionReceiptSha256,'string');
+ assert.doesNotMatch(JSON.stringify(events),new RegExp(request.assignment.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+ const before=events.length;await armed.run(request);assert.equal(events.length,before,'receipt replay emits no new activity');
+
+ const off=fixture(t),local=[];off.deps.observeRouting=event=>local.push(event);off.deps.preflightPeer=async()=>null;
+ off.deps.selectPeer=async()=>({route:{optionId:'solo',catalogSha256:'d'.repeat(64)},
+  source:{repository:off.root,catalogFile:'/pool',scope:'repository'},mode:'off',modeSha256:'e'.repeat(64),origin:'unique'});
+ off.deps.placement={assertCaller:async()=>{},inheritedSource:async()=>undefined,verifyCaller:async()=>{}};
+ await off.run({...off.input,role:'peer'});
+ assert.deepEqual(local.map(event=>[event.state,event.mode,event.origin]),[['selected','off','unique']]);
+});
+
 for(const shape of ['automatic','selection','runtime'])test('production OpenCode ACP formation '+shape+' obtains live transport and preserves replay',async t=>{
  const f=await realPeerFixture(t,'off',1,'opencode');
  const input={...f.input,...(shape==='selection'?{selection:{optionId:'first'}}:shape==='runtime'?{runtime:{optionId:'first',catalogSha256:f.sha()}}:{})};

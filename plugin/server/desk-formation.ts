@@ -20,6 +20,7 @@ import { registeredMembership } from "./desk-membership.ts";
 import { DESK_FORMATION_REASONS, DESK_OPERATION_RETRY_RECOVERY } from "../shared/runtime/desk-contract.ts";
 import { seatMetadata } from "./runtime/episode.ts";
 import type { EpisodeSelection } from "./desk-episode.ts";
+import type { RoutingObservationUpdate } from "./routing-observability.ts";
 
 type ModeSupport = { provider: string; modes: string[] };
 type Plan = {
@@ -281,11 +282,19 @@ export async function runSeatCreate(row: MembershipValue, input: DeskSeatCreateI
   membershipWaitMs?: number;
   runtimeSha?: string;
   selectEpisode?: (key: string) => EpisodeSelection;
+  /** Best-effort redacted operator projection. Durable operation phases remain
+   * authoritative and observation failures must never affect formation. */
+  observeRouting?: (event: RoutingObservationUpdate) => void;
   guard: () => Promise<DeskRejectionValue | null>;
 }) {
   if (row.agentId === null || !["lead", "supervisor"].includes(row.role)) return reject("AUTHORITY_REQUIRED", "only an orchestrating bound seat can form a child");
   const identity: OperationIdentity = { repoKey: deps.repoKey, membershipId: row.membershipId,
     agentId: row.agentId, kind: "seat-create", requestId: input.requestId };
+  const operationKey = canonicalSha256(identity);
+  const observeRouting = (event: Omit<RoutingObservationUpdate, "stableRoot" | "operationKey" | "requestId">) => {
+    try { deps.observeRouting?.({ stableRoot: deps.stableRoot, operationKey, requestId: input.requestId, ...event }); }
+    catch { /* observability is never an admission/effect gate */ }
+  };
   // The intent binds the input exactly as received (absent stays absent, so an
   // earlier receipt replays unchanged). The "caller" default applies only here
   // at execution; absent vs explicit "caller" are different bodies.
@@ -335,10 +344,32 @@ export async function runSeatCreate(row: MembershipValue, input: DeskSeatCreateI
         if (target) { await deps.placement!.verify(row, target); return deps.guard(); }
         await verifySource(); return null;
       };
-      try { selected = await deps.selectPeer!(row, input, phase, decisionGuard, target ? { target } : source ? { source } : undefined); }
-      catch (error) { return error instanceof FormationPlacementError || error instanceof FormationPlacementUncertain ? placementFailure(error, undefined, target) : selectionFailure(error); }
+      const selectionPhase: PhaseWriter = (name, value) => {
+        phase(name, value);
+        const observed = typeof value === "object" && value !== null ? value as { mode?: unknown } : null;
+        const mode = ["unconfigured", "off", "shadow", "armed"].includes(observed?.mode as string)
+          ? observed!.mode as RoutingObservationUpdate["mode"]
+          : undefined;
+        if (name === "route-issued") observeRouting({ state: "issued", mode });
+        if (name === "route-declined") observeRouting({ state: "declined", mode, code: "jev-declined" });
+        if (name === "route-mismatch") observeRouting({ state: "mismatch", mode, code: "ROUTE_DRIFT" });
+      };
+      try { selected = await deps.selectPeer!(row, input, selectionPhase, decisionGuard, target ? { target } : source ? { source } : undefined); }
+      catch (error) {
+        const rawCode = (error as { code?: unknown } | null)?.code;
+        const code = typeof rawCode === "string" && (/^jev-[a-z-]+$/.test(rawCode)
+          || ["INVALID_RECORD", "ROUTE_DRIFT", "REQUEST_TOO_LARGE"].includes(rawCode)) ? rawCode : "routing-failed";
+        observeRouting({ state: "failed", code });
+        return error instanceof FormationPlacementError || error instanceof FormationPlacementUncertain
+          ? placementFailure(error, undefined, target)
+          : selectionFailure(error);
+      }
       // This durable pin precedes every create/observe/delivery replan.
       phase("route-selected", selected);
+      const receipt = selected.route.decision as { sha256?: unknown } | undefined;
+      observeRouting({ state: "selected", mode: selected.mode, origin: selected.origin,
+        optionId: selected.route.optionId, thinkingOptionId: selected.route.thinkingOptionId ?? null,
+        decisionReceiptSha256: typeof receipt?.sha256 === "string" ? receipt.sha256 : undefined });
     }
     const prepare = async (): Promise<Plan | DeskRejectionValue> => {
       try {

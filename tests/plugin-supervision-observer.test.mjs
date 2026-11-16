@@ -11,7 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createSupervisionObserver, buildEvidencePayload, linkCandidates } from '../plugin/server/supervision/observer.ts';
+import { createSupervisionObserver, buildEvidencePayload, linkCandidates, supervisionAssessmentTimeoutMs } from '../plugin/server/supervision/observer.ts';
 import { capture } from '../plugin/server/supervision/capture.ts';
 import {
   axisGates, buildQuestions, judge, localGate, parseAssessmentResponse, SUPERVISION_QUESTIONS,
@@ -36,6 +36,12 @@ const PROVIDER = { kind: 'openrouter', baseUrl: 'https://openrouter.ai', model: 
 const GATE_OK = { ok: true, provider: PROVIDER, authorization: 'Bearer test-key' };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+test('supervision assessment timeout gives custom/local Jev enough inference time', () => {
+  assert.equal(supervisionAssessmentTimeoutMs({ kind: 'custom' }), 30_000);
+  assert.equal(supervisionAssessmentTimeoutMs({ kind: 'typesafe' }), 5_000);
+  assert.equal(supervisionAssessmentTimeoutMs({ kind: 'openrouter' }), 5_000);
+});
 
 // Schema-2 store. `routes` are explicit Lead routes; `defaults` applies to
 // discovered SLP Leads (off unless a test opts in).
@@ -170,7 +176,7 @@ const BRIEF_GAP = { leadBrief: 'drift', peerHandback: 'satisfied', leadHandling:
 const NO_ACTION = { leadBrief: 'satisfied', peerHandback: 'satisfied', leadHandling: 'no_action_required' };
 const HANDLED_NO_ACTION = () => ({ ...NO_ACTION });
 
-const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, localGate: caseGate, sendImpl, deferRetryMs, recipientProbeMs, now } = {}) => {
+const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, localGate: caseGate, sendImpl, deferRetryMs, recipientProbeMs, httpTimeoutMs, log, now } = {}) => {
   const stableRoot = join(home, 'slp-runtime');
   const observer = createSupervisionObserver({
     stableRoot,
@@ -181,6 +187,8 @@ const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, localGate: ca
     ...(caseGate === undefined ? {} : { localGate: caseGate }),
     ...(deferRetryMs === undefined ? {} : { deferRetryMs }),
     ...(recipientProbeMs === undefined ? {} : { recipientProbeMs }),
+    ...(httpTimeoutMs === undefined ? {} : { httpTimeoutMs }),
+    ...(log === undefined ? {} : { log }),
     ...(now === undefined ? {} : { now }),
   });
   const paseo = makePaseo(agents, { sendImpl });
@@ -1573,6 +1581,53 @@ test('observer: a Jev-gate failure mid-flight pauses capture — no new evidence
   assert.equal(rows[0].reason, 'jev-key-missing');
   assert.ok(rows[0].visibility.includes('capture-paused'));
   assert.equal(rows[0].counts.roomMessages, 0, 'no new evidence lands while the gate is down');
+});
+
+test('observer: custom Jev uses the local-model deadline and logs only redacted timeout diagnostics', async t => {
+  const home = makeHome(t);
+  writeRoutes(home, [route()]);
+  const lines = [];
+  const options = [];
+  const gate = {
+    ok: true,
+    provider: { kind: 'custom', baseUrl: 'http://localhost:8017/private/path', model: 'jev-latest' },
+    authorization: 'Bearer should-never-appear',
+  };
+  const { observer, paseo } = makeObserver(t, {
+    home,
+    gate,
+    agents: liveAgents(),
+    log: line => lines.push(line),
+    ask: async (_provider, _authorization, _request, opts) => {
+      options.push(opts);
+      throw new JevRequestError('jev-timeout', 'request body should-never-appear');
+    },
+  });
+  observer.onCreated(peerHook(), paseo);
+  observer.onTurn(peerTurn(), paseo);
+  await observer.idle();
+
+  assert.equal(options[0].timeoutMs, 30_000);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^\[slp-supervision\] /);
+  const diagnostic = JSON.parse(lines[0].slice('[slp-supervision] '.length));
+  assert.deepEqual({
+    event: diagnostic.event,
+    providerKind: diagnostic.providerKind,
+    model: diagnostic.model,
+    endpointOrigin: diagnostic.endpointOrigin,
+    code: diagnostic.code,
+    timeoutMs: diagnostic.timeoutMs,
+  }, {
+    event: 'assessment-failed',
+    providerKind: 'custom',
+    model: 'jev-latest',
+    endpointOrigin: 'http://localhost:8017',
+    code: 'jev-timeout',
+    timeoutMs: 30_000,
+  });
+  assert.equal(typeof diagnostic.elapsedMs, 'number');
+  assert.doesNotMatch(lines[0], /private\/path|Bearer|should-never-appear|Implement X/);
 });
 
 test('observer: UTF-8 byte ceiling — a unicode payload over 64KiB gates before Jev', async t => {

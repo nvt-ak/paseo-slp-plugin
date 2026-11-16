@@ -122,6 +122,7 @@ import type { TaskRuntimeApi } from "./desk-task-runtime.ts";
 import { buildTaskRecap } from "./runtime/handoff-recap.ts";
 import { DeskSeatCreateInput, DeskOperationGetInput, DeskTaskDeliverInput, DeskTaskGetInput } from "../shared/delegation.ts";
 import { createFormationPlanner, runSeatCreate } from "./desk-formation.ts";
+import type { RoutingObservationUpdate } from "./routing-observability.ts";
 import { createFormationPlacement, type FormationWorkspaceApi } from "./desk-placement.ts";
 import { createDeskOperations } from "./desk-operation.ts";
 import { projectTaskCurrent, runTaskDeliver } from "./desk-delivery.ts";
@@ -502,6 +503,8 @@ export interface DeskBridgeDeps {
   taskHost?: () => (TaskHostApi & TaskRuntimeApi) | null;
   /** Formation-only read/open surface; never workspace.create/setup. */
   formationWorkspace?: () => FormationWorkspaceApi | null;
+  /** Process-local redacted routing activity projection for the Manager/logs. */
+  routingObservation?: (event: RoutingObservationUpdate) => void;
   platform?: string;
   now?: () => Date;
   uuid?: () => string;
@@ -1339,6 +1342,7 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
       }) : undefined;
       return runSeatCreate(ctx.row, ctx.input, { stableRoot: pinnedRoot, repoKey: ctx.bound.repoKey, host, plan,
         runtimeSha: pinnedBinding.candidateSha256,
+        observeRouting: deps.routingObservation,
         selectEpisode: key => episodesFor(pinnedRoot).forSeat({ agentId: ctx.row.agentId!, labels: creatorLabels,
           mode: ctx.input.episode, key, ledger: episodeLedger }),
         preflightPeer: plan.preflightPeer, selectPeer: plan.selectPeer,

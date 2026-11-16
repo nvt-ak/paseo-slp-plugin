@@ -347,6 +347,7 @@ const REASONS: Record<string, string> = {
   "credential-shaped-content": "Skipped because the text looked like a secret",
   "jev-redacted": "Skipped because the text looked like a secret",
   "jev-request-failed": "The Jev request failed",
+  "jev-timeout": "The Jev assessment exceeded its response deadline",
   "jev-response-invalid": "Jev returned an unusable answer",
   "assessment-inconclusive": "Jev was not confident enough",
   "handling-pending": "The Lead has not dealt with the hand-back yet",
