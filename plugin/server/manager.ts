@@ -41,7 +41,8 @@ import {
 } from "../shared/contracts.ts";
 import { createJournal, emptyReceipt, findOperation, pendingOperation } from "./journal.ts";
 import { receiptMatchesTarget, resolveDaemonHome } from "./daemon-home.ts";
-import { readLanguage, readRoleRouting } from "./state-store.ts";
+import { PEER_POOL_FILE, readLanguage, readPeerPoolFile, readRoleRouting } from "./state-store.ts";
+import { auditDeskTransportReadiness } from "./desk-readiness.ts";
 import { OWNED_PROVIDER_ID_RE } from "../shared/runtime/families.ts";
 import {
   FAMILIES,
@@ -1001,6 +1002,14 @@ export function createManager(deps: ManagerDeps): Manager {
       const raw = readRawConfig(ctx.configPath);
       const liveConfig = (await daemon.config.get()).config;
       const liveBefore = effectiveView(liveConfig);
+      const peerPoolView = readPeerPoolFile(join(ctx.stableRoot, PEER_POOL_FILE), false);
+      if (peerPoolView.error !== null) {
+        throw new OperationConflict(
+          "INVALID_REQUEST",
+          peerPoolView.error,
+          { path: join(ctx.stableRoot, PEER_POOL_FILE) },
+        );
+      }
       const { plan, patch } = planActivation({
         raw,
         effectiveConfig: liveConfig,
@@ -1016,6 +1025,7 @@ export function createManager(deps: ManagerDeps): Manager {
         // time inside the serialized operation; a null/legacy routing keeps
         // the v1 all-family generation.
         roleRouting: readRoleRouting(ctx.stableRoot),
+        peerPool: peerPoolView.pool,
         now: now(),
       });
       transition(ctx, r => {
@@ -2357,6 +2367,7 @@ export function createManager(deps: ManagerDeps): Manager {
     operation?: OperationViewValue | null;
     retainedRuntimeCount?: number;
     communicationLanguage?: string | null;
+    deskTransport?: StatusResult["deskTransport"];
   }): StatusResult {
     const binding = observed.binding ?? null;
     return bounded({
@@ -2392,6 +2403,7 @@ export function createManager(deps: ManagerDeps): Manager {
       verifiedAt: binding?.verifiedAt ?? null,
       retainedRuntimeCount: observed.retainedRuntimeCount ?? 0,
       communicationLanguage: observed.communicationLanguage ?? null,
+      ...(observed.deskTransport ? { deskTransport: observed.deskTransport } : {}),
       liveAcceptance: "not-established-by-this-rpc",
     });
   }
@@ -2426,6 +2438,7 @@ export function createManager(deps: ManagerDeps): Manager {
         return null;
       }
     })();
+    const deskTransport = auditDeskTransportReadiness(ctx.canonicalHome);
     let receipt: ReceiptValue | null;
     try {
       receipt = journal.read(ctx.stableRoot);
@@ -2435,6 +2448,7 @@ export function createManager(deps: ManagerDeps): Manager {
         state: "RECOVERY_REQUIRED",
         conflicts: [toConflict(error)],
         communicationLanguage: language,
+        deskTransport,
       });
     }
     // Discovery is advisory and read-only: never materialize launchers, patch
@@ -2477,6 +2491,7 @@ export function createManager(deps: ManagerDeps): Manager {
         discoveredBinaries,
         conflicts,
         communicationLanguage: language,
+        deskTransport,
       });
     }
 
@@ -2567,6 +2582,7 @@ export function createManager(deps: ManagerDeps): Manager {
       conflicts,
       retainedRuntimeCount: receipt.retained.length,
       communicationLanguage: language,
+      deskTransport,
     });
   }
 

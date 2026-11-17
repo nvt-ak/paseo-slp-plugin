@@ -195,6 +195,65 @@ test('plugin provider generation and receipt schemas carry the Peer Paseo tool p
   assert.equal(providerWrittenFieldsEqual(ownedPeer, { ...ownedPeer, paseoTools: { disabledTools: [] } }), false);
 });
 
+test('selected Supervisor and Lead models are published as fixed provider catalogs', () => {
+  const launchSet = {
+    launchSetSha256: 'fixture-launch-set',
+    files: OWNED_IDS.map(id => ({ path: `/launchers/${id}` })),
+  };
+  const resolution = {
+    node: { path: '/usr/bin/node' },
+    binaries: Object.fromEntries(FAMILIES.map(family => [family, { available: true, path: `/usr/bin/${family}` }])),
+  };
+  const routing = {
+    schemaVersion: 1,
+    supervisor: { family: 'omniroute', model: 'room-supervisor' },
+    lead: { family: 'omniroute', model: 'room-lead' },
+  };
+
+  const entries = desiredProviderEntries(launchSet, resolution, '/slp/runtime', '/paseo', routing);
+  assert.deepEqual(entries['slp-omniroute-supervisor'].models, [
+    { id: 'room-supervisor', label: 'room-supervisor', isDefault: true },
+  ]);
+  assert.deepEqual(entries['slp-omniroute-lead'].models, [
+    { id: 'room-lead', label: 'room-lead', isDefault: true },
+  ]);
+  assert.equal(Object.hasOwn(entries['slp-omniroute-peer'], 'models'), false);
+  assert.equal(OwnedProvider.safeParse(entries['slp-omniroute-supervisor']).success, true);
+  assert.equal(providerWrittenFieldsEqual(
+    entries['slp-omniroute-supervisor'],
+    { ...entries['slp-omniroute-supervisor'], models: [{ id: 'other', label: 'other', isDefault: true }] },
+  ), false);
+});
+
+test('ready enabled Peer Pool models are published on their managed Peer provider', () => {
+  const launchSet = {
+    launchSetSha256: 'fixture-launch-set',
+    files: OWNED_IDS.map(id => ({ path: `/launchers/${id}` })),
+  };
+  const resolution = {
+    node: { path: '/usr/bin/node' },
+    binaries: Object.fromEntries(FAMILIES.map(family => [family, { available: true, path: `/usr/bin/${family}` }])),
+  };
+  const peerPool = {
+    version: 1,
+    policy: 'fixture',
+    options: [
+      { provider: 'omniroute', roles: ['peer'], model: 'room-peer', enabled: true, availability: 'ready' },
+      { provider: 'omniroute', roles: ['peer'], model: 'room-peer', enabled: true, availability: 'ready' },
+      { provider: 'omniroute', roles: ['peer'], model: 'room-lead', enabled: true, availability: 'ready' },
+      { provider: 'omniroute', roles: ['peer'], model: 'paused-model', enabled: true, availability: 'paused' },
+      { provider: 'omniroute', roles: ['lead'], model: 'wrong-role', enabled: true, availability: 'ready' },
+    ],
+  };
+
+  const entries = desiredProviderEntries(launchSet, resolution, '/slp/runtime', '/paseo', null, peerPool);
+  assert.deepEqual(entries['slp-omniroute-peer'].models, [
+    { id: 'room-peer', label: 'room-peer', isDefault: true },
+    { id: 'room-lead', label: 'room-lead' },
+  ]);
+  assert.equal(Object.hasOwn(entries['slp-codex-peer'], 'models'), false);
+});
+
 test('happy activate: INACTIVE → ACTIVE, providers/profiles/injection written, binding committed', async t => {
   const { home, binaries, daemon, deps } = await makePluginFixture(t);
   const manager = createManager(deps);
@@ -438,6 +497,63 @@ test('adoptIdentical with a differing entry → COLLISION with expected/actual h
   assert.ok(opConflicts(home, opId).includes('COLLISION'));
   const conflict = readReceipt(home).operations.find(o => o.operationId === opId).conflicts.find(c => c.code === 'COLLISION');
   assert.ok(conflict.expectedSha256 && conflict.actualSha256 && conflict.expectedSha256 !== conflict.actualSha256);
+  assert.equal(daemon2.patchCalls.length, 0);
+});
+
+test('rebind adopts a models-only raw change when it exactly matches generated routing', async t => {
+  const { home, binaries, daemon, deps } = await makePluginFixture(t);
+  const manager = createManager(deps);
+  const first = await manager.activate(activateInput(home, deps.payload, randomUUID()), daemon);
+  await waitTerminal(manager, home, first.operation.operationId, daemon);
+
+  const routing = {
+    schemaVersion: 1,
+    supervisor: { family: 'omniroute', model: 'room-supervisor' },
+    lead: { family: 'omniroute', model: 'room-lead' },
+  };
+  writeFileSync(join(home, 'slp-runtime', 'state', 'role-routing.json'), `${JSON.stringify(routing, null, 2)}\n`, { mode: 0o600 });
+  const config = readConfigJson(home);
+  config.agents.providers['slp-omniroute-supervisor'].models = [
+    { id: 'room-supervisor', label: 'room-supervisor', isDefault: true },
+  ];
+  config.agents.providers['slp-omniroute-lead'].models = [
+    { id: 'room-lead', label: 'room-lead', isDefault: true },
+  ];
+  writeFileSync(join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+
+  const daemon2 = await makeDaemon(t, home);
+  const manager2 = createManager(makeDeps({ payload: deps.payload, execOpts: { binaries } }));
+  const second = await manager2.activate(activateInput(home, deps.payload, randomUUID()), daemon2);
+  const done = await waitTerminal(manager2, home, second.operation.operationId, daemon2);
+  assert.equal(done.operation.outcome, 'succeeded', JSON.stringify(done.conflicts));
+  assert.deepEqual(readReceipt(home).binding.owned.providers['slp-omniroute-lead'].value.models,
+    [{ id: 'room-lead', label: 'room-lead', isDefault: true }]);
+});
+
+test('rebind still rejects a models-only raw change that differs from generated routing', async t => {
+  const { home, binaries, daemon, deps } = await makePluginFixture(t);
+  const manager = createManager(deps);
+  const first = await manager.activate(activateInput(home, deps.payload, randomUUID()), daemon);
+  await waitTerminal(manager, home, first.operation.operationId, daemon);
+
+  const routing = {
+    schemaVersion: 1,
+    supervisor: { family: 'omniroute', model: 'room-supervisor' },
+    lead: { family: 'omniroute', model: 'room-lead' },
+  };
+  writeFileSync(join(home, 'slp-runtime', 'state', 'role-routing.json'), `${JSON.stringify(routing, null, 2)}\n`, { mode: 0o600 });
+  const config = readConfigJson(home);
+  config.agents.providers['slp-omniroute-lead'].models = [
+    { id: 'foreign-model', label: 'foreign-model', isDefault: true },
+  ];
+  writeFileSync(join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+
+  const daemon2 = await makeDaemon(t, home);
+  const manager2 = createManager(makeDeps({ payload: deps.payload, execOpts: { binaries } }));
+  const second = await manager2.activate(activateInput(home, deps.payload, randomUUID()), daemon2);
+  const done = await waitTerminal(manager2, home, second.operation.operationId, daemon2);
+  assert.equal(done.operation.outcome, 'failed');
+  assert.ok(opConflicts(home, second.operation.operationId).includes('OWNERSHIP_DRIFT'));
   assert.equal(daemon2.patchCalls.length, 0);
 });
 
@@ -887,6 +1003,7 @@ test('status reports state and never mutates; unknown operationId → NOT_FOUND'
   assert.equal(s0.binding, null);
   assert.equal(s0.families.length, 7);
   assert.equal(s0.liveAcceptance, 'not-established-by-this-rpc');
+  assert.deepEqual(s0.deskTransport, { state: 'complete', gaps: [], omitted: 0 });
   const unknown = await manager.status(statusInput(home, randomUUID()), daemon);
   assert.equal(unknown.operation, null);
   assert.equal(unknown.conflicts.at(-1).code, 'NOT_FOUND');

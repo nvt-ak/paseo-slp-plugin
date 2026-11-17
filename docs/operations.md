@@ -1042,7 +1042,12 @@ reporting.
 Use slp_seat_create for both Lead and Peer, including existing same-Git worktree
 workspaces. A new worktree uses separately authorized Paseo create_workspace,
 then slp_seat_create placement existing; the Lead owns host setup within that
-grant. create_agent remains compatibility/recovery. Server selection/receipts
+grant. If an active managed Supervisor/Lead has no saved `slp_desk` server, the
+Manager reports a desk transport gap. That session cannot be repaired by MCP
+resource discovery or provider/model inspection; preserve it and use a fresh
+bound orchestrator unless the Human authorizes a different procedure.
+`create_agent` compatibility requires the effective procedure and the unchanged
+`prepare --emit create` record. Server selection/receipts
 replace caller routes/prepare/route-decide choreography on the ordinary path;
 CLI/task compatibility retains its explicit pins. Consume returned source/target
 and native evidence; do not repeat its formation checks without drift or a gap.

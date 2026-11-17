@@ -11,6 +11,9 @@ do not copy them here.
 
 For this repository, delegate through inspectable Paseo agents: bound Lead/Peer
 formation uses `slp_seat_create`; stock seats and compatibility use `create_agent`.
+An existing-worktree path never becomes compatibility merely because desk tools
+are absent: report the desk transport gap and stop. Authorized compatibility
+uses the unchanged `prepare --emit create` record, not ad-hoc provider/model discovery.
 The Human can inspect and chat with each agent. Codex internal sub-agents are disabled; do not
 use native spawn/delegation tools, including when a skill requests sub-agents.
 

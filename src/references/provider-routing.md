@@ -28,7 +28,9 @@ availability. Preparation/host create are not atomic.
 
 Start with runtime/selection omitted for ordinary/Lean slp_seat_create; consume
 its result via delegation-execution.md. Runtime discovery and Jev decisions
-belong to that server operation. Full runtime pins select compatibility and
+belong to that server operation. Omitted caller fields do not mean pins are
+optional: the server obtains and retains fresh catalog/config/Jev evidence.
+Full runtime pins select compatibility and
 must include required receipts. A linked caller without local routing/protocol
 inherits its configured same-Git main checkout; no trustworthy source means
 gap, not silent user fallback. Repository catalogs win even when empty;
@@ -64,7 +66,9 @@ Task dispatch needs pool/Jev pins. CLI compatibility uses slp.mjs routes
 <absolute-repository> --paseo-home <home>, live list_providers and Peer pins
 in prepare --emit create; prepare never calls Jev. V2 route-choices <request.json|-> discovers pairs offline with fresh model
 capability observations. Preserve complete settings/exact IDs including slashes;
-never inherit effort/features or bypass routing with bindings.
+never inherit effort/features, rebuild the emitted create record from provider
+inspection, or bypass routing with bindings. Missing desk tools do not convert
+an existing-worktree formation into compatibility.
 
 ## Quota and transfer
 

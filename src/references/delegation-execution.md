@@ -52,7 +52,11 @@ SDK open may revive archived workspaces; prefer active IDs. Configuration
 drift blocks delivery; same-Git identity grants no authority.
 Lead uses Paseo create_workspace, owns its host setup within
 the grant, then calls slp_seat_create with placement existing and that workspace
-ID. Never return to create_agent. V1 kind=worktree reports a gap before effects.
+ID. Never return to create_agent. If slp_status or slp_seat_create is absent,
+record a desk transport gap and stop this branch; resources/list,
+resources/templates/list and provider/model discovery neither inspect nor repair
+the desk binding. A fresh bound orchestrator session is the recovery unless the
+Human authorizes a different procedure. V1 kind=worktree reports a gap before effects.
 Server creates without work, verifies tuple and returns awaiting-caller-delivery
 with delivery.prompt; send exactly that prompt through send_agent_prompt with
 notifyOnFinish=true. delivery "server" sends without callback; use only when
@@ -80,6 +84,9 @@ changing runtime or moving to CLI is not recovery for an uncertain create.
 For unbound/older hosts or required compatibility, use provider-routing.md,
 prepare --emit create and agent-scoped Paseo create_agent with emitted settings and
 notifyOnFinish=true; preserve taskLabel/disposition and the actual parent.
+Compatibility authority must be explicit in the effective procedure; missing
+desk tools alone do not grant it. Use the emitted create record unchanged rather
+than inspecting a provider/model and reconstructing settings by hand.
 Default placement: parent workspace, including read-only review;
 a different checkout/lane needs declared paths/reason. Existing worktrees use slp_seat_create.
 Never install dependencies or materialize to hide a gap; Lead owns the setup

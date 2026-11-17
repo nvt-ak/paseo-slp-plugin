@@ -5,7 +5,11 @@ for Lead/Peer, including existing worktrees (references/delegation-execution.md)
 Peer default: omit runtime/selection for server pool/Jev choice;
 choices need selection.optionId; ambiguous V2 needs selection.thinkingOptionId.
 New worktree: Paseo create_workspace under host-setup authority, then
-slp_seat_create placement existing. create_agent remains compatibility/recovery.
+slp_seat_create placement existing. Missing slp_status or slp_seat_create is a
+desk transport gap, not compatibility authority. For an existing worktree, stop
+and report the gap; never inspect providers/models or return to create_agent.
+Compatibility create_agent is allowed only when the effective procedure explicitly
+permits it and only with the unchanged create record from prepare --emit create.
 Keep uncertain seat IDs; never recreate.
 slp_seat_create creates a Paseo agent through the desk that the Human can
 inspect and chat with, satisfying Paseo create_agent/inspectability rules;

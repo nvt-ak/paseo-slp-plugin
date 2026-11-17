@@ -268,6 +268,15 @@ export function statusRows(view: StatusResult, options: { compact?: boolean; ful
     { label: "Last verified", value: view.verifiedAt ?? "never" },
     { label: "Live acceptance", value: liveAcceptanceLabel(view.liveAcceptance) },
   );
+  if (view.deskTransport) {
+    const known = view.deskTransport.gaps.length + view.deskTransport.omitted;
+    rows.push({
+      label: "Desk transport",
+      value: known === 0
+        ? view.deskTransport.state === "complete" ? "No active orchestrator gaps" : `No observed gaps (${view.deskTransport.state} scan)`
+        : `${known} active orchestrator gap${known === 1 ? "" : "s"}${view.deskTransport.state === "complete" ? "" : ` (${view.deskTransport.state} scan)`}`,
+    });
+  }
   return rows;
 }
 

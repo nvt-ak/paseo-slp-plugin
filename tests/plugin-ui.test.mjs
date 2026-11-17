@@ -332,6 +332,22 @@ test('wide status rows expose binding detail; compact omits it', () => {
   assert.equal(statusRows(statusView({ verifiedAt: null })).find(r => r.label === 'Last verified').value, 'never');
 });
 
+test('status rows distinguish complete desk readiness from active orchestrator gaps', () => {
+  const ready = statusRows(statusView({
+    deskTransport: { state: 'complete', gaps: [], omitted: 0 },
+  })).find(row => row.label === 'Desk transport');
+  assert.equal(ready.value, 'No active orchestrator gaps');
+
+  const gap = statusRows(statusView({
+    deskTransport: {
+      state: 'partial',
+      gaps: [{ agentId: 'lead-1', provider: 'slp-omniroute-lead' }],
+      omitted: 2,
+    },
+  })).find(row => row.label === 'Desk transport');
+  assert.equal(gap.value, '3 active orchestrator gaps (partial scan)');
+});
+
 test('state hints and operation rows reflect pending vs settled', () => {
   assert.match(stateHint('RECOVERY_REQUIRED'), /Reconcile/);
   assert.match(stateHint('ACTIVATING'), /in progress/);

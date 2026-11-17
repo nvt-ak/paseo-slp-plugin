@@ -334,7 +334,9 @@ test('managed bundles disclose guarded and ordinary paths while preserving role 
     assert.match(bundle, /ordinary\/Lean creation or observation/);
     assert.match(bundle, /consume admission receipts for reservations, seat pins and effects/);
     assert.match(bundle, /Check desk binding first \(slp_status if available\); use bound slp_seat_create\s+for Lead\/Peer, including existing worktrees/);
-    assert.match(bundle, /create_agent remains compatibility\/recovery/);
+    assert.match(bundle, /Missing slp_status or slp_seat_create is a\s+desk transport gap, not compatibility authority/);
+    assert.match(bundle, /For an existing worktree, stop\s+and report the gap; never inspect providers\/models or return to create_agent/);
+    assert.match(bundle, /Compatibility create_agent is allowed only when the effective procedure explicitly\s+permits it and only with the unchanged create record from prepare --emit create/);
     assert.match(bundle, /slp_seat_create creates a Paseo agent through the desk that the Human can\s+inspect and chat with/);
     assert.match(bundle, /repository rules, protocol clauses or Human instructions\s+forbidding desk creation or requiring another formation path exclusively override this default/);
   }

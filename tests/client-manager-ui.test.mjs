@@ -281,20 +281,20 @@ test('every provider family keeps the catalog model picker when discovery return
   }
 });
 
-test('wide Manager uses a grouped navigation rail, compact host context and a header for every tab', async t => {
+test('wide Manager uses a compact navigation rail, host context and a header for every section', async t => {
   const rig = await managerRig(t, { layout: { compact: false, platform: 'web' } }, {}, true);
   await act(async () => rig.reads.calls[0].resolve(runtime()));
   const rail = rig.renderer.root.findByProps({ accessibilityLabel: 'Manager sections' });
-  assert.equal(rail.props.style.width, 196);
-  for (const group of ['Workspace', 'Providers', 'Automation', 'Preferences', 'System']) {
-    assert.ok(rail.findAll(node => node.type === 'Text' && node.children.includes(group)).length > 0, group);
-  }
+  assert.equal(rail.props.style.width, 168);
+  assert.equal(rail.findAll(node => node.type === 'Text'
+    && ['Workspace', 'Providers', 'Automation', 'Preferences', 'System'].some(group => node.children.includes(group))).length, 0);
   const context = rig.renderer.root.findAll(node => node.type.name === 'ContextBar')[0];
   assert.equal(context.props.host, 'Fixture host');
   assert.equal(context.props.home, '/a');
   const headers = rig.renderer.root.findAll(node => node.type.name === 'PageHeader');
   assert.deepEqual(headers.map(node => node.props.title),
     ['Overview', 'Profiles', 'Peer pool', 'Custom', 'Language', 'Routing / Jev', 'Supervision', 'Maintenance']);
+  assert.equal(rig.renderer.root.findAll(node => typeof node.props.label === 'string' && node.props.label.startsWith('Open ')).length, 0);
   assert.equal(rig.renderer.root.findAll(node => node.props.title === 'Inspect selected host').length, 0);
 });
 
@@ -583,7 +583,7 @@ test('home A→B→A rejects old status/error, clears target drafts and acknowle
   await act(async () => rig.reads.calls[3].resolve(runtime({ target: { hostId: 'host-a', daemonHome: '/b' } })));
   assert.notEqual(rig.routing().form.supervisor.model, 'draft-for-a');
   assert.equal(rig.renderer.root.findByProps({ title: 'Daemon home confirmed' }).props.checked, false);
-  const refresh = () => rig.renderer.root.findByProps({ label: 'Refresh' }).props.onPress();
+  const refresh = () => rig.renderer.root.findAll(node => node.type.name === 'ContextBar')[0].props.onAction();
   await act(async () => { refresh(); refresh(); });
   await act(async () => rig.reads.calls[5].resolve(runtime({ communicationLanguage: 'newest-refresh' })));
   await act(async () => rig.reads.calls[4].resolve(runtime({ communicationLanguage: 'older-refresh' })));
@@ -614,6 +614,7 @@ test('all manager sections and binding retain completed reads on reopen while fr
     'get-peer-pool': { pool: { version: 1, policy: 'Remember this pool', options: [], quotaFallback: { enabled: false, optionId: null } }, sha256: A, error: null, legacy: null, legacyError: null },
     'get-jev': { jev: { configured: true, enabled: true, capabilities: { routing: false, supervision: false }, provider: { kind: 'openrouter', model: 'saved-model', baseUrl: 'https://example.invalid' }, sha256: A, error: null } },
     'get-omniroute': { schemaVersion: 1, omniRoute: { configured: true, baseUrl: 'https://omniroute.ai/v1', models: [{ id: 'route/model', label: 'Route model' }], hasKey: true, keyPermissionsOk: true, sha256: A, error: null } },
+    'get-routing-observations': { schemaVersion: 1, scope: 'current-plugin-process', processStartedAt: '2026-09-18T00:00:00Z', observations: [] },
     'get-supervision': { schemaVersion: 2, config: null, sha256: A, observations: [], gates: {}, unverified: [], migration: null, diagnostics: { droppedEvents: 0, reasons: [] }, error: null }, catalog: metadata,
   };
   mod.paseoState.current = { agents: { list: async () => ({ entries: [] }) }, rpc: (contract, input) => {
@@ -640,10 +641,8 @@ test('all manager sections and binding retain completed reads on reopen while fr
   const fields = card('RoutingCard').findAll(node => node.type.name === 'Field' && ['Mode', 'Feature values (JSON)', 'Thinking option'].includes(node.props.label));
   assert.equal(fields.length, 0, 'cached option controls remain; no transient raw editors');
   assert.ok(JSON.stringify(renderer.toJSON()).includes('Refreshing provider options'));
-  assert.equal(renderer.toJSON().children[1].type, 'View', 'a conditional refresh banner must not insert a row above Binding');
-  const headerReadStatus = () => renderer.root.findAll(node => node.type === 'Text' && node.props.accessibilityLiveRegion === 'polite'
+  const headerReadStatus = () => renderer.root.findAll(node => node.type === 'View' && node.props.accessibilityLiveRegion === 'polite'
     && typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.includes(' on Fixture'))[0];
-  assert.equal(headerReadStatus().props.numberOfLines, 1);
   assert.equal(headerReadStatus().props.accessibilityLabel, 'Updating saved view on Fixture');
   assert.equal(headerReadStatus().props.accessibilityHint, 'Writes wait for a fresh read.');
   const rootPrefix = renderer.toJSON().children.slice(0, 2).map(node => node.type);
@@ -659,11 +658,10 @@ test('all manager sections and binding retain completed reads on reopen while fr
   const statusCall = deferred.calls.find(call => call.input.name === 'status');
   await act(async () => statusCall.resolve(reads.status));
   assert.deepEqual(renderer.toJSON().children.slice(0, 2).map(node => node.type), rootPrefix, 'fresh completion must not remove an intervening layout row');
-  assert.equal(headerReadStatus().props.numberOfLines, 1);
   assert.equal(headerReadStatus().props.accessibilityLabel, 'Runtime and work settings on Fixture');
   assert.equal(headerReadStatus().props.accessibilityHint, undefined);
   assert.equal(renderer.root.findAll(node => node.type.name === 'LanguageCard')[0].props.disabled, false, 'successful fresh status releases its write guard');
-  await act(async () => renderer.root.findAll(node => node.props.label === 'Refresh' && typeof node.props.onPress === 'function')[0].props.onPress());
+  await act(async () => renderer.root.findAll(node => node.type.name === 'ContextBar')[0].props.onAction());
   const failedRefresh = deferred.calls.filter(call => call.input.name === 'status').at(-1);
   await act(async () => failedRefresh.reject(new Error('runtime refresh unavailable')));
   assert.equal(headerReadStatus().props.accessibilityLabel, 'Runtime read unavailable on Fixture');
@@ -736,14 +734,13 @@ test('Profiles frame is already mounted before local target and initial status r
 test('manual Refresh after a fresh read keeps the header row stable and revokes write readiness until completion', async t => {
   const rig = await managerRig(t, {}, {}, true);
   await act(async () => rig.reads.calls[0].resolve(runtime()));
-  const subtitle = () => rig.renderer.root.findAll(node => node.type === 'Text' && node.props.accessibilityLiveRegion === 'polite'
+  const subtitle = () => rig.renderer.root.findAll(node => node.type === 'View' && node.props.accessibilityLiveRegion === 'polite'
     && typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.endsWith(' on Fixture host'))[0];
   const language = () => rig.renderer.root.findAll(node => node.type.name === 'LanguageCard')[0];
   const before = rig.renderer.toJSON().children.slice(0, 2).map(node => node.type);
   assert.equal(language().props.disabled, false);
   await act(async () => control(rig, 'Refresh').props.onPress());
   assert.equal(subtitle().props.accessibilityLabel, 'Updating saved view on Fixture host');
-  assert.equal(subtitle().props.numberOfLines, 1);
   assert.equal(subtitle().props.accessibilityHint, 'Writes wait for a fresh read.');
   assert.equal(language().props.disabled, true);
   assert.deepEqual(rig.renderer.toJSON().children.slice(0, 2).map(node => node.type), before);

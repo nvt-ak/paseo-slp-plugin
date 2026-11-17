@@ -221,8 +221,9 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   // P2-d hook registrations — ordered AFTER role-injection's hooks above:
   // before-handlers compose sequentially in registration order, so the
   // graft sees request.env already carrying the minted SLP_DESK_HANDLE.
-  // The session_open stash only supplies the connected SDK (no request
-  // change — the host rejects non-env changes anyway).
+  // The session_open stash only supplies the connected SDK. It deliberately
+  // does not attempt a repair graft: this hook cannot safely inspect saved
+  // MCP entries, and the raw desk handle is intentionally not persisted.
   const offBridgeGraft = server.before("agent.create", (input, ctx) => {
     noteTaskApi(ctx.paseo);
     return deskBridge.agentCreateGraft(input, ctx);

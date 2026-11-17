@@ -46,6 +46,21 @@ saved routing it emits each family/role combination. Peers use the pool,
 independently of the orchestrator's runtime. Generated labels use
 `SLP <Family> <Role>` from registry labels.
 
+When a saved Supervisor or Lead choice names a model, its selected managed
+provider publishes that model as its fixed `models` catalog and marks it as the
+default. This keeps Paseo's new-thread model picker aligned with the SLP Profile
+instead of showing the extended base provider's unrelated discovery results.
+Clearing the profile model removes the fixed catalog. Peer providers do not
+publish a single hard-coded model: each family publishes the de-duplicated
+models of its enabled, ready Peer Pool choices in pool order. The first model
+is the provider default; paused, unavailable and non-Peer choices stay out of
+the new-thread picker.
+
+An existing binding may adopt an administrator-added `models` field during
+Apply only when every other provider field still matches the journal and the
+complete provider exactly matches the catalog SLP currently generates. Any
+different model or any other provider edit remains `OWNERSHIP_DRIFT`.
+
 Configuration planning, journal identity, recovery and semantic restoration
 belong to `config-view.ts`, `config-transaction.ts`, `journal.ts` and
 `manager.ts`. `profiles` and `initialProfileFamily` RPC inputs remain supported

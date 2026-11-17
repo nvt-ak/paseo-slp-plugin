@@ -149,6 +149,14 @@ export const ManagedProfileView = z.object({
   thinkingOptionId: z.string().nullable(),
   featureValues: z.record(z.string(), z.unknown()).nullable(),
 }).strict();
+export const DeskTransportReadinessView = z.object({
+  state: z.enum(["complete", "partial", "unavailable"]),
+  gaps: z.array(z.object({
+    agentId: z.string().min(1).max(256),
+    provider: z.string().min(1).max(256),
+  }).strict()).max(32),
+  omitted: z.number().int().nonnegative(),
+}).strict();
 export const StatusOutput = z.object({
   schemaVersion: z.literal(1),
   target: Target,
@@ -165,6 +173,10 @@ export const StatusOutput = z.object({
    *  slp-runtime/state/communication-language, or null when unset (seats then
    *  keep their model default; nothing is injected). */
   communicationLanguage: z.string().nullable(),
+  /** Active managed Supervisor/Lead records whose saved config lacks the
+   *  plugin-owned desk transport. Optional so retained client snapshots from
+   *  an older plugin revision remain readable. */
+  deskTransport: DeskTransportReadinessView.optional(),
   liveAcceptance: z.literal("not-established-by-this-rpc"),
 }).strict();
 /** Plugin-owned state mutation: writes or removes the communication-language
@@ -718,6 +730,23 @@ export const PEER_PASEO_TOOLS_POLICY = {
   ],
 } as const;
 
+/** Host provider override model shape persisted in owned provider entries.
+ *  SLP currently emits one fixed default model for a selected saved role;
+ *  keeping the full host shape here also lets journal reads validate any
+ *  thinking descriptors that a compatible retained receipt already holds. */
+export const ProviderProfileModel = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().optional(),
+  isDefault: z.boolean().optional(),
+  thinkingOptions: z.array(z.object({
+    id: z.string(),
+    label: z.string(),
+    description: z.string().optional(),
+    isDefault: z.boolean().optional(),
+  }).strict()).optional(),
+}).strict();
+
 export const OwnedProvider = z.object({
   extends: z.enum(PROVIDER_EXTENDS_IDS).optional(),
   label: z.string(),
@@ -728,6 +757,7 @@ export const OwnedProvider = z.object({
   // receipts written by that build readable.
   command: z.array(AbsolutePath).min(1).max(2),
   env: z.record(z.string(), z.string()), enabled: z.boolean(),
+  models: z.array(ProviderProfileModel).min(1).optional(),
   paseoTools: z.object({
     enabled: z.boolean().optional(),
     disabledTools: z.array(z.string()).optional(),

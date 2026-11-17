@@ -34,6 +34,7 @@ import {
   type LaunchSet,
   type OperationKindValue,
   type OwnedProviderValue,
+  type PeerPoolValue,
   type PlanValue,
   type ProfilePrefsValue,
   type ProfileValue,
@@ -532,6 +533,7 @@ export function desiredProviderEntries(
   runtimePath: string,
   daemonHome: string,
   routing: RoleRoutingValue | null = null,
+  peerPool: PeerPoolValue | null = null,
 ): Record<string, OwnedProviderValue> {
   const combos: { family: FamilyName; role: "supervisor" | "lead" | "peer" }[] = [];
   if (routing === null) {
@@ -555,6 +557,27 @@ export function desiredProviderEntries(
     const paseoTools = role === "peer"
       ? { disabledTools: [...PEER_PASEO_TOOLS_POLICY.disabledTools] }
       : undefined;
+    const selectedModel = routing !== null && role !== "peer" && routing[role].family === family
+      ? routing[role].model
+      : undefined;
+    // `models` intentionally replaces runtime discovery for a saved role:
+    // the new-thread picker must expose the exact model selected in SLP
+    // Profiles, not the unrelated base provider catalog. Peers remain
+    // pool-driven and therefore do not get a single fixed provider model.
+    const peerModelIds = role === "peer"
+      ? [...new Set((peerPool?.options ?? [])
+          .filter(option => option.provider === family
+            && option.roles.includes("peer")
+            && option.enabled
+            && option.availability === "ready"
+            && option.model.length > 0)
+          .map(option => option.model))]
+      : [];
+    const models = selectedModel !== undefined
+      ? [{ id: selectedModel, label: selectedModel, isDefault: true }]
+      : peerModelIds.length > 0
+        ? peerModelIds.map((model, index) => ({ id: model, label: model, ...(index === 0 ? { isDefault: true } : {}) }))
+        : undefined;
     if (HOOK_GATE_FAMILIES.has(family)) {
       // Native role identity (registered or extends alias), argv[0] is the launch
       // set's gate launcher (frozen binary + gate exec, env-free-probe
@@ -582,6 +605,7 @@ export function desiredProviderEntries(
           SLP_FAMILY_BIN: binaryPath ?? "",
         },
         enabled: binary.available,
+        ...(models ? { models } : {}),
         ...(paseoTools ? { paseoTools } : {}),
       };
       continue;
@@ -597,6 +621,7 @@ export function desiredProviderEntries(
         daemonHome,
       }),
       enabled: binary.available,
+      ...(models ? { models } : {}),
       ...(paseoTools ? { paseoTools } : {}),
     };
   }
@@ -1043,6 +1068,9 @@ export interface ActivationPlanArgs {
    *  (Phase 1): drives which supervisor/lead provider combos are generated and
    *  what the owned profiles bind to. null → legacy all-family generation. */
   roleRouting: RoleRoutingValue | null;
+  /** Current validated user-scope Peer Pool. Ready enabled Peer choices are
+   *  projected into each family's managed Peer provider model catalog. */
+  peerPool: PeerPoolValue | null;
   /** Candidate identity: freshly materialized result or reused binding assets. */
   candidateSha256: string;
   payloadSha256: string;
@@ -1057,8 +1085,39 @@ export interface PlanResult {
   patch: Record<string, unknown> | null;
 }
 
+/** Apply the explicit profile fields that also affect provider publication.
+ *  A null model clears the fixed catalog; an absent model keeps the stored
+ *  routing choice, matching desiredProfiles/applyProfilePrefs precedence. */
+function effectiveRoleChoice(
+  choice: RoleChoiceValue,
+  prefs: ProfilePrefsValue | undefined,
+): RoleChoiceValue {
+  const next: RoleChoiceValue = {
+    ...choice,
+    family: prefs?.family ?? choice.family,
+  };
+  if (prefs?.model === null) delete next.model;
+  else if (prefs?.model !== undefined) next.model = prefs.model;
+  return next;
+}
+
 function availableFamilies(resolution: ExecutableResolution): FamilyName[] {
   return FAMILIES.filter(family => resolution.binaries[family]?.available === true);
+}
+
+/** Permit the one schema-evolution case where an administrator has already
+ *  added the exact generated model catalog before SLP refreshes its receipt.
+ *  Every non-model byte must still match the journal, and the complete raw
+ *  entry must match the current desired provider. */
+function exactDesiredModelsAdoption(
+  recorded: unknown,
+  raw: unknown,
+  desired: unknown,
+): boolean {
+  if (!isRecord(recorded) || !isRecord(raw) || desired === undefined) return false;
+  const { models: _recordedModels, ...recordedRest } = recorded;
+  const { models: _rawModels, ...rawRest } = raw;
+  return canonicalEqual(recordedRest, rawRest) && canonicalEqual(raw, desired);
 }
 
 function selectProfileFamily(
@@ -1143,8 +1202,8 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
     ? null
     : {
         ...routing,
-        supervisor: { ...routing.supervisor, family: input.profiles?.supervisor?.family ?? routing.supervisor.family },
-        lead: { ...routing.lead, family: input.profiles?.lead?.family ?? routing.lead.family },
+        supervisor: effectiveRoleChoice(routing.supervisor, input.profiles?.supervisor),
+        lead: effectiveRoleChoice(routing.lead, input.profiles?.lead),
       };
   const effective = effectiveView(args.effectiveConfig);
   if (effective.enabled !== true) {
@@ -1165,6 +1224,7 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
     args.runtimePath,
     args.daemonHome,
     effectiveRouting,
+    args.peerPool,
   );
   const rawProviders = providersRecord(raw.json);
   const rawProfiles = profilesArray(raw.json);
@@ -1193,7 +1253,12 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
           { path: `agents.providers.${id}` },
         );
       }
-      if (expected.present && present && !canonicalEqual(expected.value, rawProviders[id])) {
+      if (
+        expected.present
+        && present
+        && !canonicalEqual(expected.value, rawProviders[id])
+        && !exactDesiredModelsAdoption(expected.value, rawProviders[id], desiredProviders[id])
+      ) {
         throw new OperationConflict(
           "OWNERSHIP_DRIFT",
           `owned provider ${id} was modified outside the journal`,

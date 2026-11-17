@@ -345,8 +345,8 @@ export function effectiveView(config: unknown): EffectiveView {
   };
 }
 
-/** The six fields this plugin writes on a provider entry (§8.1). */
-const WRITTEN_PROVIDER_FIELDS = ["extends", "label", "command", "env", "enabled", "paseoTools"] as const;
+/** The fields this plugin writes on a provider entry (§8.1). */
+const WRITTEN_PROVIDER_FIELDS = ["extends", "label", "command", "env", "enabled", "models", "paseoTools"] as const;
 
 export function providerWrittenFieldsEqual(rawEntry: unknown, liveEntry: unknown): boolean {
   for (const field of WRITTEN_PROVIDER_FIELDS) {
