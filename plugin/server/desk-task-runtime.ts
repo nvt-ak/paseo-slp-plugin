@@ -42,6 +42,7 @@ export type TaskRuntimeApi = ReferenceHost & {
 };
 
 export type ProviderWarmup = { budgetMs: number; pollMs: number };
+export type ProviderObservationRequirements = { modelProviders?: readonly string[] };
 /** The daemon answers a cwd's first snapshot with enabled providers still
  * "loading" (no models) and warms them in the background. */
 export const PROVIDER_WARMUP: ProviderWarmup = { budgetMs: 10_000, pollMs: 250 };
@@ -51,8 +52,10 @@ export const PROVIDER_WARMUP: ProviderWarmup = { budgetMs: 10_000, pollMs: 250 }
  * stretch the wait past it. A read that misses the deadline is ignored and
  * the last read stands: a provider still loading stays unavailable. Without
  * any read in time there is no observation. */
-async function warmedSnapshot(host: TaskRuntimeApi, cwd: string, warmup: ProviderWarmup) {
+async function warmedSnapshot(host: TaskRuntimeApi, cwd: string, warmup: ProviderWarmup,
+  requirements: ProviderObservationRequirements) {
   const deadline = Date.now() + warmup.budgetMs;
+  const modelProviders = new Set(requirements.modelProviders ?? []);
   const late = Symbol("late");
   const read = async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -68,7 +71,9 @@ async function warmedSnapshot(host: TaskRuntimeApi, cwd: string, warmup: Provide
   const first = await read();
   if (first === late) throw new Error("provider snapshot missed the warm-up deadline");
   let observed = first;
-  while (!observed.error && observed.entries.some(entry => entry.enabled === true && entry.status === "loading")
+  const pending = (entry: typeof observed.entries[number]) => entry.enabled === true && (entry.status === "loading"
+    || (entry.status === "ready" && !entry.error && modelProviders.has(entry.provider) && entry.models === undefined));
+  while (!observed.error && observed.entries.some(pending)
     && Date.now() + warmup.pollMs < deadline) {
     await new Promise(resolve => setTimeout(resolve, warmup.pollMs));
     const next = await read();
@@ -81,8 +86,9 @@ async function warmedSnapshot(host: TaskRuntimeApi, cwd: string, warmup: Provide
 /** Preserve published transport facts. For current snapshots lacking OpenCode
  * transport, read the live daemon config around a fresh snapshot. Never infer
  * ACP from an alias or use config to invent ready/enabled provider evidence. */
-export async function observeTaskProviders(host: TaskRuntimeApi, cwd: string, warmup: ProviderWarmup = PROVIDER_WARMUP) {
-  let observed = await warmedSnapshot(host, cwd, warmup);
+export async function observeTaskProviders(host: TaskRuntimeApi, cwd: string, warmup: ProviderWarmup = PROVIDER_WARMUP,
+  requirements: ProviderObservationRequirements = {}) {
+  let observed = await warmedSnapshot(host, cwd, warmup, requirements);
   if (observed.error) return observed;
   const missing = new Set(observed.entries.filter(entry => /^slp-opencode-(supervisor|lead|peer)$/.test(entry.provider)
     && entry.enabled === true && entry.status === "ready" && !entry.error && entry.extends === undefined).map(entry => entry.provider));

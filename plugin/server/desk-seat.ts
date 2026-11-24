@@ -123,10 +123,13 @@ export const DESK_FIELD_POLICY = {
       internal: { cell: "IGNORED", note: "the daemon never calls the hook for internal agents (agent-manager.js:684 gates on !config.internal), so the hook never sees true" },
     },
     env: { cell: "JOIN", note: "only the SLP_DESK_HANDLE key: already present → env-collision, no mint; every other key IGNORED (not the desk's)" },
+    metadata: { cell: "IGNORED", note: "0.17 plugin-owned persisted metadata; seat membership uses the env handle" },
   },
   bind: {
     title: { cell: "IGNORED", note: "0.14 display metadata; no seat identity or authority" },
+    background: { cell: "IGNORED", note: "0.17 fixed presentation metadata; no seat identity or authority" },
     labels: { cell: "IGNORED", note: "0.14 mutable metadata; membership uses the minted handle" },
+    metadata: { cell: "IGNORED", note: "0.17 plugin-owned metadata; membership uses the minted handle" },
     tools: { cell: "IGNORED", note: "0.14 per-session tools; not seat identity" },
     mcpServers: { cell: "IGNORED", note: "0.14 session configuration; bridge graft remains P2-d" },
     agentId: { cell: "RECORD", note: "→ row.agentId; at most one live row per agentId (§3)" },
@@ -135,6 +138,7 @@ export const DESK_FIELD_POLICY = {
     cwd: { cell: "COMPARE_EXACT", note: "realpath(cwd) against row.createCwd; also ROUTE — resolves the Git repo or non-Git workspace scope (§4.2)" },
     reason: { cell: "GATE", note: 'only "create"; resume/refresh/import do not echo env (agent-manager.js:753,783,849)' },
     purpose: { cell: "GATE", note: 'only "interactive"; history opens no working seat' },
+    appendSystemPrompt: { cell: "IGNORED", note: "0.17 per-open instructions; not seat identity" },
     env: { cell: "JOIN", note: "only the SLP_DESK_HANDLE key: absent → no-op (the seat has no membership); every other key IGNORED" },
   },
   register: {
@@ -145,6 +149,8 @@ export const DESK_FIELD_POLICY = {
       provider: { cell: "COMPARE_EXACT", note: "against row.provider" },
       cwd: { cell: "COMPARE_EXACT", note: "realpath(cwd) against row.createCwd; also ROUTE — resolves the Git repo or non-Git workspace scope (§4.2)" },
       title: { cell: "IGNORED", note: "display label, mutable; not identity" },
+      background: { cell: "IGNORED", note: "0.17 fixed presentation metadata; not seat identity" },
+      metadata: { cell: "IGNORED", note: "0.17 plugin-owned metadata; membership uses the minted handle" },
     },
   },
   revoke: {
@@ -155,11 +161,13 @@ export const DESK_FIELD_POLICY = {
       provider: { cell: "IGNORED", note: "as above" },
       cwd: { cell: "ROUTE", note: "only to locate the Git repo or non-Git workspace ledger (§4.2)" },
       title: { cell: "IGNORED", note: "as above" },
+      background: { cell: "IGNORED", note: "as above" },
+      metadata: { cell: "IGNORED", note: "as above" },
     },
     archivedAt: { cell: "IGNORED", note: "one clock source: revokedAt = at (the server clock, which also orders the sweep). archivedAt is an unbounded Time with no consumer; P2-e reconciliation may add it" },
   },
 } as const satisfies {
-  mint: { config: Record<string, FieldRule>; env: FieldRule };
+  mint: { config: Record<string, FieldRule>; env: FieldRule; metadata: FieldRule };
   bind: Record<string, FieldRule>;
   register: { agent: Record<string, FieldRule> };
   revoke: { agent: Record<string, FieldRule>; archivedAt: FieldRule };
@@ -176,7 +184,7 @@ export type ExactKeys<P, T> =
 // W8 — the seven completeness pairs. Each alias is `true` only while the
 // policy branch's key set equals the SDK source's key set; adding or
 // removing a source field turns it `false` and `npm run typecheck` fails.
-export type MintCreateKeys = ExactKeys<typeof DESK_FIELD_POLICY.mint, { config: AgentSessionConfig; env?: Record<string, string> }>;
+export type MintCreateKeys = ExactKeys<typeof DESK_FIELD_POLICY.mint, { config: AgentSessionConfig; env?: Record<string, string>; metadata?: Record<string, unknown> }>;
 export type MintConfigKeys = ExactKeys<typeof DESK_FIELD_POLICY.mint.config, AgentSessionConfig>;
 export type BindKeys = ExactKeys<typeof DESK_FIELD_POLICY.bind, PluginSessionOpenRequest>;
 export type RegisterKeys = ExactKeys<typeof DESK_FIELD_POLICY.register, { agent: PluginHookAgent }>;

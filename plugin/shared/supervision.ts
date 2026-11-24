@@ -527,6 +527,29 @@ export const GetSupervisionInput = z.object({
 export const getSupervision = defineRpc({ name: "get-supervision", input: GetSupervisionInput, output: GetSupervisionOutput });
 export type GetSupervisionRequest = z.input<typeof GetSupervisionInput>;
 
+/** Explicit operator recovery for a case whose correction arrived outside a
+ *  normal agent turn. The server reconstructs the exact persisted case from
+ *  host history; callers cannot supply Peer/turn evidence themselves. */
+export const ReassessSupervisionCaseInput = z.object({
+  schemaVersion: z.literal(1),
+  target: Target,
+  caseId: Sha,
+}).strict();
+export const ReassessSupervisionCaseOutput = z.object({
+  schemaVersion: z.literal(1),
+  caseId: Sha,
+  status: z.enum(["reassessed", "not-found", "not-replayable", "assessment-ceiling", "gate-blocked"]),
+  observation: SupervisionObservation.nullable(),
+  reason: z.string().max(200).nullable(),
+}).strict();
+export const reassessSupervisionCase = defineRpc({
+  name: "reassess-supervision-case",
+  input: ReassessSupervisionCaseInput,
+  output: ReassessSupervisionCaseOutput,
+});
+export type ReassessSupervisionCaseRequest = z.input<typeof ReassessSupervisionCaseInput>;
+export type ReassessSupervisionCaseResult = z.infer<typeof ReassessSupervisionCaseOutput>;
+
 /** Whole-file overwrite of the store. `expectedSha256` is the sha256
  *  get-supervision returned (null = expect the file to be absent); a
  *  mismatch is an IDEMPOTENCY_CONFLICT and the client must reload first.

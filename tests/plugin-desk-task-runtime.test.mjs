@@ -209,6 +209,17 @@ async function observeOnMockedClock(t, host) {
 
 const slowSnapshot = (ms, status) => new Promise(resolve => setTimeout(resolve, ms, { entries: [{ provider: 'slp-devin-peer', enabled: true, status }] }));
 
+test('provider warm-up waits for required model evidence but accepts an explicit empty catalog',async()=>{
+ const base={provider:'slp-devin-peer',enabled:true,status:'ready'};let reads=0;
+ const host={providers:{snapshot:async()=>({entries:[++reads<3?base:{...base,models:[{id:'swe-2-high'}]}]})}};
+ const observed=await observeTaskProviders(host,'/repo',{budgetMs:1000,pollMs:1},{modelProviders:['slp-devin-peer']});
+ assert.equal(reads,3);assert.equal(observed.entries[0].models[0].id,'swe-2-high');
+ reads=0;
+ const empty=await observeTaskProviders({providers:{snapshot:async()=>{reads++;return {entries:[{...base,models:[]}]};}}},
+  '/repo',{budgetMs:1000,pollMs:1},{modelProviders:['slp-devin-peer']});
+ assert.equal(reads,1);assert.deepEqual(empty.entries[0].models,[]);
+});
+
 test('provider warm-up keeps its budget when each snapshot read is slow', async t => {
   let reads = 0;
   const host = createTaskBoundedHost({ providers: { snapshot: () => slowSnapshot(6000, ++reads === 1 ? 'loading' : 'ready') } });

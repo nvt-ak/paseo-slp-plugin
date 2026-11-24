@@ -8,6 +8,7 @@ import { readJevConfig, canonicalJson, verifyReceipt } from "./jev.ts";
 import { routeDecide } from "./jev-routing.ts";
 import { hash } from "./package.ts";
 import { seatTokenConflict } from "../../../shared/runtime/routing-vocabulary.ts";
+import { providerId } from "./profiles.ts";
 
 export type PeerSelectionRequest = {
   repository: string; assignment: string; paseoHome: string;
@@ -228,3 +229,12 @@ async function selectPresetPeer(request: PeerSelectionRequest, deps: Parameters<
 }
 
 export const peerSelectionNeedsCapabilities = (request: PeerSelectionRequest) => readCatalog(request.repository, request.paseoHome).version === 2;
+/** Provider model catalogs are live host evidence. A v2 formation waits for
+ * these exact pool providers to publish that evidence before eligibility is
+ * evaluated; an explicit empty catalog remains a complete observation. */
+export const peerSelectionCapabilityProviders = (request: PeerSelectionRequest) => {
+  const catalog = readCatalog(request.repository, request.paseoHome);
+  return catalog.version === 2
+    ? [...new Set(eligibleOptions(catalog, "peer").map(option => providerId("peer", option.provider)))]
+    : [];
+};

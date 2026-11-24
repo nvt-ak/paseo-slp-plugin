@@ -32,7 +32,7 @@ Supervisor, who decides within its own assignment.
 ```mermaid
 flowchart LR
     UI[Manager card / bell] -->|CAS RPC| Store[Private supervision.json]
-    Hooks[Paseo lifecycle hooks] --> Capture[Provider-aware capture]
+    Hooks[Paseo lifecycle hooks + Lead timeline] --> Capture[Provider-aware capture]
     Store --> Gate[Effective route + Jev capability gate]
     Capture --> Gate
     Gate -->|bounded packet| Jev[Jev decision transport]
@@ -144,11 +144,21 @@ The store is `<daemonHome>/slp-runtime/state/supervision.json`, schema 3:
    snapshots. A Peer is admitted only after a refresh verifies its parent;
    `agent.created` payloads are persisted claims, not creation proof. Common
    cwd or workspace is never parentage.
-2. **Hooks.** `agent.created`, `agent.archived`, `agent.turn_started`,
-   `agent.turn_ended` capture the minimal normalized boundary synchronously
-   and return. SDK refresh, Jev HTTP and delivery run on one plugin-lifetime
+2. **Hooks and timeline recovery.** `agent.created`, `agent.archived`,
+   `agent.turn_started`, `agent.turn_ended` capture the minimal normalized
+   boundary synchronously and return. Each observed Lead also has one live
+   timeline subscription because an authenticated `agent_message` can be
+   appended without any turn lifecycle event. Only unlabelled timeline
+   messages enter this recovery path; ordinary labelled turn rows continue
+   through `turn_ended`. A reconnect/replacement refetches the bounded
+   projected tail because the SDK does not replay missed events. Capture
+   fingerprints and the observer's seen set make repeated delivery
+   idempotent. SDK refresh, Jev HTTP and delivery run on one plugin-lifetime
    queue. Archive generations are monotonic; a tombstoned id cannot re-enter
-   until a refresh verifies restoration.
+   until a refresh verifies restoration. The plugin owns this invariant under
+   the Two-way rule: only the host plugin can observe live timeline delivery;
+   protocol and repository harnesses cannot manufacture a missing lifecycle
+   callback or safely authenticate its sender.
 3. **Capture evidence.** `capture.ts` is the one module that reads provider
    shapes; the observer and assessment never name a family. For each ended
    turn it returns, separately:
@@ -474,6 +484,17 @@ The [operations guide](../operations.md#communication-supervision-optional)
 owns controls, defaults, external-data disclosure and delivery troubleshooting.
 The card and recipient-workspace bell share one CAS writer. UI state never
 widens the capture or recipient qualification rules above.
+
+`reassess-supervision-case` is the explicit recovery action for a known case
+ID. The request supplies no evidence: the observer reads the metadata ring,
+refreshes the bound Lead/Peer (and the default report-route Supervisor when
+needed), fetches the exact Peer turn, reproduces the stored fingerprint through
+normal capture, and then runs the normal serialized assessment path. Expired,
+closed, mismatched, gate-blocked and assessment-ceiling cases fail closed. The
+RPC never edits the state file directly and never bypasses live role/route,
+exact-turn, fingerprint or call-count checks. Sender authentication remains a
+requirement of the automatic timeline trigger; the explicit operator RPC has
+no claimed message sender and therefore derives no authority from one.
 
 ## Verification and remaining acceptance
 

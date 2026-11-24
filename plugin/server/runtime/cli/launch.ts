@@ -31,7 +31,8 @@ import { assignmentFileSelection, assignmentCarrier } from './assignment-file.ts
 import { SLP_ROLE_PREFIX, LAUNCH_BINDING_PREFIX, ASSIGNMENT_HEADER, PLAN_LOCATOR_CAPTION } from '../../../shared/runtime/session-delivery.ts';
 import { buildHandoffRecap } from '../handoff-recap.ts';
 import { episodeLabels, readEpisode, seatMetadata } from '../episode.ts';
-export { preflightPeerChoice, selectPeerSeat, revalidatePeerSelection, peerSelectionNeedsCapabilities } from './seat-selection.ts';
+export { preflightPeerChoice, selectPeerSeat, revalidatePeerSelection, peerSelectionNeedsCapabilities,
+  peerSelectionCapabilityProviders } from './seat-selection.ts';
 export const verifyFormationCandidate = (root: string) => verifyInstall(root);
 
 // Every Binding source normalises to { binding, routing? } right here, so nothing

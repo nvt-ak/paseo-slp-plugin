@@ -27,6 +27,16 @@ test('empty hooks fetch only the exact ended turn, excluding older and newer tur
   assert.deepEqual(calls, [{ id: 'peer', options: { direction: 'tail', limit: 500, projection: 'projected' } }]);
 });
 
+test('Paseo 0.17 hook without timeline fetches the exact ended turn', async () => {
+  const input = event();
+  delete input.timeline;
+  const observed = await readTurnHistory(input, api({
+    agentId: 'peer', hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false,
+    entries: [{ turnId: 'ended', item: { type: 'assistant_message', text: 'handback' } }],
+  }));
+  assert.deepEqual(observed.timeline.map(item => item.text), ['handback']);
+});
+
 for (const [name, over] of [
   ['foreign agent', { agentId: 'other' }], ['missing turn', { entries: [row('newer', 'foreign')] }],
   ['truncated beginning', { hasOlder: true }], ['truncated end', { hasNewer: true }],

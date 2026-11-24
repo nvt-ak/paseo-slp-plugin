@@ -28,6 +28,7 @@ import { createStateStore } from '../plugin/server/state-store.ts';
 import {
   assertPersistedCompatible,
   applyProfilePrefs,
+  applyRoleRouting,
   desiredProviderEntries,
   patchForDirection,
 } from '../plugin/server/config-transaction.ts';
@@ -78,7 +79,7 @@ test('explicit Antigravity family preference clears inherited effort but preserv
     'explicit-unsupported', 'explicit settings remain subject to adapter validation');
 });
 
-test('profile feature edits replace Paseo 0.17 persisted options compatibility values', () => {
+test('profile feature edits preserve Paseo 0.17 persisted options representation', () => {
   const live = {
     id: 'slp-supervisor',
     name: 'SLP Supervisor',
@@ -86,11 +87,27 @@ test('profile feature edits replace Paseo 0.17 persisted options compatibility v
     options: { service_tier: 'default' },
   };
   const changed = applyProfilePrefs(live, { featureValues: { service_tier: 'fast' } }, 'supervisor');
-  assert.deepEqual(changed.featureValues, { service_tier: 'fast' });
-  assert.equal(Object.hasOwn(changed, 'options'), false);
+  assert.deepEqual(changed.options, { service_tier: 'fast' });
+  assert.equal(Object.hasOwn(changed, 'featureValues'), false);
   const cleared = applyProfilePrefs(live, { featureValues: null }, 'supervisor');
   assert.equal(Object.hasOwn(cleared, 'featureValues'), false);
   assert.equal(Object.hasOwn(cleared, 'options'), false);
+});
+
+test('stored role routing preserves Paseo 0.17 persisted options representation', () => {
+  const live = {
+    id: 'slp-supervisor',
+    name: 'SLP Supervisor',
+    provider: 'slp-omniroute-supervisor',
+    options: { service_tier: 'default' },
+  };
+  const changed = applyRoleRouting(live, {
+    family: 'omniroute',
+    model: 'room-supervisor',
+    featureValues: { service_tier: 'default' },
+  }, 'supervisor');
+  assert.deepEqual(changed.options, { service_tier: 'default' });
+  assert.equal(Object.hasOwn(changed, 'featureValues'), false);
 });
 
 test('0.14 host config keeps speech credentials, registries and idle cleanup through activation', async t => {

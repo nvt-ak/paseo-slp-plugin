@@ -38,6 +38,7 @@ type FormationModule = {
   launchPlan(root: string, request: FormationRequest, context?: TrustedLaunchContext): Omit<Plan, "modeSupport">;
   FORMATION_CAPABILITIES?: { existingPlacement?: number; peerPresets?: number };
   peerSelectionNeedsCapabilities?: typeof import("./runtime/cli/seat-selection.ts").peerSelectionNeedsCapabilities;
+  peerSelectionCapabilityProviders?: typeof import("./runtime/cli/seat-selection.ts").peerSelectionCapabilityProviders;
   preflightPeerChoice?: typeof import("./runtime/cli/seat-selection.ts").preflightPeerChoice;
   selectPeerSeat?: typeof import("./runtime/cli/seat-selection.ts").selectPeerSeat;
   revalidatePeerSelection?: typeof import("./runtime/cli/seat-selection.ts").revalidatePeerSelection;
@@ -124,11 +125,12 @@ export function createFormationPlanner(deps: {
     ...(input.role === "peer" && input.selection ? { selection: input.selection } : {}),
     ...(input.role === "peer" && input.routingRequirements ? { routingContext: await observePeerReference(createTaskBoundedHost(deps.host()!), input.routingRequirements) } : {}),
   });
-  const observeProviders = async (row: MembershipValue, context?: SelectionContext) => {
+  const observeProviders = async (row: MembershipValue, context?: SelectionContext, modelProviders: readonly string[] = []) => {
     const host = deps.host();
     if (host === null) throw new FormationPlanningError("CAPABILITY_GAP", "connected host unavailable");
     try {
-      const observed = await observeTaskProviders(createTaskBoundedHost(host), context?.target?.cwd ?? row.createCwd, deps.providerWarmup);
+      const observed = await observeTaskProviders(createTaskBoundedHost(host), context?.target?.cwd ?? row.createCwd,
+        deps.providerWarmup, { modelProviders });
       if (observed.error) throw new Error("provider snapshot failed");
       return observed;
     } catch { throw new FormationPlanningError("CAPABILITY_GAP", "connected provider snapshot failed"); }
@@ -148,6 +150,8 @@ export function createFormationPlanner(deps: {
     try { launch.verifyFormationCandidate(deps.runtimePath); }
     catch { throw new FormationPlanningError("RUNTIME_INTEGRITY", "bound candidate bytes changed during placement"); }
   };
+  const modelProviders = (launch: FormationModule, request: PeerSelectionRequest) =>
+    launch.peerSelectionNeedsCapabilities?.(request) ? launch.peerSelectionCapabilityProviders?.(request) ?? [] : [];
   const planner = async (row: MembershipValue, input: DeskSeatCreateInputValue, context?: SelectionContext): Promise<Plan> => {
     if (row.workspaceId === null && !context?.target) throw new FormationPlanningError("CAPABILITY_GAP", "formation requires an exact workspace");
     const host = deps.host();
@@ -158,7 +162,8 @@ export function createFormationPlanner(deps: {
     let profiles: unknown[] | undefined;
     try { profiles = input.role === "lead" ? saved() : undefined; }
     catch { throw new FormationPlanningError("INVALID_RECORD", "saved profile configuration is unreadable or invalid"); }
-    const observed = await observeProviders(row, context);
+    const request = input.role === "peer" ? await peerRequest(row, input, context) : undefined;
+    const observed = await observeProviders(row, context, request ? modelProviders(launch, request) : []);
     if (input.role === "peer" && input.runtime?.routingContext) await reobservePeerReference(createTaskBoundedHost(host), input.runtime.routingContext);
     // Profile reads straddle the awaited provider observation. Full bundles
     // are compared, and then re-planned before every native effect.
@@ -169,7 +174,7 @@ export function createFormationPlanner(deps: {
     }
     if (context?.selected !== undefined) {
       requireSelection(launch);
-      try { launch.revalidatePeerSelection!(await peerRequest(row, input, context), context.selected, taskProviderInventory(observed, launch.FORMATION_CAPABILITIES?.peerPresets === 2)); }
+      try { launch.revalidatePeerSelection!(request!, context.selected, taskProviderInventory(observed, launch.FORMATION_CAPABILITIES?.peerPresets === 2)); }
       catch { throw new FormationPlanningError("ROUTE_DRIFT", "fixed Peer selection or provider evidence changed before the next effect"); }
     }
     let planned: Omit<Plan, "modeSupport">;
@@ -236,17 +241,19 @@ export function createFormationPlanner(deps: {
       if (row.workspaceId === null && input.placement?.kind !== "existing") throw new FormationPlanningError("CAPABILITY_GAP", "formation requires an exact workspace");
       const launch = await loadLaunch(); requireSelection(launch);
       const request = await peerRequest(row, input, context);
-      const providers = launch.peerSelectionNeedsCapabilities?.(request) ? taskProviderInventory(await observeProviders(row, context), launch.FORMATION_CAPABILITIES?.peerPresets === 2) : undefined;
+      const providers = launch.peerSelectionNeedsCapabilities?.(request) ? taskProviderInventory(
+        await observeProviders(row, context, modelProviders(launch, request)), launch.FORMATION_CAPABILITIES?.peerPresets === 2) : undefined;
       return launch.preflightPeerChoice!(request, providers);
     },
     selectPeer: async (row: MembershipValue, input: DeskSeatCreateInputValue, phase: PhaseWriter, guard: () => Promise<DeskRejectionValue | null>, context?: SelectionContext) => {
       if (row.workspaceId === null && !context?.target) throw new FormationPlanningError("CAPABILITY_GAP", "formation requires an exact workspace");
       const launch = await loadLaunch(); requireSelection(launch);
-      const observed = await observeProviders(row, context);
+      const request = await peerRequest(row, input, context);
+      const observed = await observeProviders(row, context, modelProviders(launch, request));
       const refused = await guard();
       if (refused !== null) throw new FormationPlanningError(refused.code, refused.message);
       requireSelection(launch);
-      return launch.selectPeerSeat!(await peerRequest(row, input, context), { providers: taskProviderInventory(observed, launch.FORMATION_CAPABILITIES?.peerPresets === 2), phase });
+      return launch.selectPeerSeat!(request, { providers: taskProviderInventory(observed, launch.FORMATION_CAPABILITIES?.peerPresets === 2), phase });
     },
   });
 }

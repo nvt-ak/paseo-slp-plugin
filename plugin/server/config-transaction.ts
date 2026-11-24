@@ -728,14 +728,29 @@ export function applyProfilePrefs(
     // must not inherit a different provider's standalone thinking setting.
     if (prefs.family === "antigravity" && prefs.thinkingOptionId === undefined) delete next.thinkingOptionId;
   }
-  for (const key of ["model", "modeId", "thinkingOptionId", "featureValues"] as const) {
+  for (const key of ["model", "modeId", "thinkingOptionId"] as const) {
     const value = prefs[key];
     if (value === undefined) continue;
-    if (key === "featureValues") delete next.options;
     if (value === null) delete next[key];
     else next[key] = value;
   }
+  applyProfileOptions(next, prefs.featureValues);
   return next as ProfileValue;
+}
+
+/** Paseo 0.17 persists profile provider settings as `options`; older hosts
+ *  and the compatibility view call the same logical value `featureValues`.
+ *  Preserve the live representation so an activation does not create raw /
+ *  live divergence merely by translating an otherwise unchanged profile. */
+function applyProfileOptions(
+  next: Record<string, unknown>,
+  value: Record<string, unknown> | null | undefined,
+): void {
+  if (value === undefined) return;
+  const useOptions = Object.hasOwn(next, "options") && !Object.hasOwn(next, "featureValues");
+  delete next.options;
+  delete next.featureValues;
+  if (value !== null) next[useOptions ? "options" : "featureValues"] = value;
 }
 
 /** Settings-driven repoint of a live owned profile under a binding (Phase
@@ -743,19 +758,19 @@ export function applyProfilePrefs(
  *  optional fields it sets; absent optional fields are simply not applied —
  *  they preserve the live value. `input.profiles` stays the override applied
  *  after this (absent = preserve, null = clear, family = repoint). */
-function applyRoleRouting(
+export function applyRoleRouting(
   live: ProfileValue,
   choice: RoleChoiceValue,
   role: "supervisor" | "lead",
 ): ProfileValue {
   const next: Record<string, unknown> = { ...live, provider: ownedProviderId(choice.family, role) };
   if (choice.family === "antigravity" && choice.thinkingOptionId === undefined) delete next.thinkingOptionId;
-  for (const key of ["model", "modeId", "thinkingOptionId", "featureValues"] as const) {
+  for (const key of ["model", "modeId", "thinkingOptionId"] as const) {
     if (choice[key] !== undefined) {
-      if (key === "featureValues") delete next.options;
       next[key] = choice[key];
     }
   }
+  applyProfileOptions(next, choice.featureValues);
   return next as ProfileValue;
 }
 

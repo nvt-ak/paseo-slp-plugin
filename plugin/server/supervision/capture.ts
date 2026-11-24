@@ -34,7 +34,7 @@ import { ROLE_PREFIX_TERMINAL, SPAWN_KIT_PREFIX } from "../../shared/runtime/ses
 // Keep the capture module's published export for callers and retained tests.
 export { ROLE_PREFIX_TERMINAL };
 
-export type TurnEnded = PluginLifecycleEvents["agent.turn_ended"];
+export type TurnEnded = PluginLifecycleEvents["agent.turn_ended"] & { timeline: AgentTimelineItem[] };
 export type TurnStarted = PluginLifecycleEvents["agent.turn_started"];
 
 /** Parser generation recorded with every assessment (ring metadata). */
@@ -750,22 +750,30 @@ export function capture(event: TurnEnded, activeLeads: { has(id: string): boolea
   // replaceRunning), so the Peer's own handback delivery routinely cancels
   // an idle-looking Lead turn. Recording that as evidence would only stamp
   // a gap on every open case and re-arm evaluation for nothing.
+  const adapter = family === null ? undefined : MESSAGE_ADAPTERS[family];
+  const anchors = turn.flatMap((item, index) => {
+    const input = inputMessage(item);
+    return input === null ? [] : [{ index, text: adapter?.userMessage(input.text, "lead")?.text ?? input.text,
+      ...(input.notification ? { notification: input.notification } : {}) }];
+  });
   const suspect = extraction.coverage.state === "unverified" && extraction.coverage.reason === VISIBILITY.sendShapeUnverified;
-  if (extraction.sends.length === 0 && !suspect) return null;
+  // Agent-to-agent messages can be appended outside a normal Lead turn. A
+  // case-addressed report-route message is still authenticated correlation
+  // evidence, so preserve an anchor-only slice for the replay path. Ordinary
+  // send-less/canceled Lead turns remain ignored.
+  const authenticatedAnchor = anchors.some(anchor => anchor.notification?.event === "message" && anchor.notification.senderId !== null);
+  if (extraction.sends.length === 0 && !suspect && !authenticatedAnchor) return null;
   const issues = new Set<string>();
   if (event.outcome.kind !== "completed") issues.add(VISIBILITY.leadTurnNotCompleted);
-  const adapter = family === null ? undefined : MESSAGE_ADAPTERS[family];
   return {
     kind: "lead", leadId, turnId: event.turnId,
-    id: fingerprint([leadId, event.turnId, sendKey, extraction.coverage]),
+    id: fingerprint([leadId, event.turnId, sendKey, extraction.coverage,
+      anchors.map(anchor => [anchor.index, anchor.notification?.event ?? null,
+        anchor.notification?.senderId ?? null, fingerprint([anchor.text])])]),
     sends: extraction.sends,
     sendCoverage: extraction.coverage,
     issues: [...issues],
-    anchors: turn.flatMap((item, index) => {
-      const input = inputMessage(item);
-      return input === null ? [] : [{ index, text: adapter?.userMessage(input.text, "lead")?.text ?? input.text,
-        ...(input.notification ? { notification: input.notification } : {}) }];
-    }),
+    anchors,
   };
 }
 

@@ -73,7 +73,7 @@ const snap = (id, provider, over = {}) => ({
   id, provider, workspaceId: WKS, status: 'idle', archivedAt: null, labels: {}, ...over,
 });
 // SDK double: refresh from `agents`, send recorded (or failed via sendImpl).
-const makePaseo = (agents, { sendImpl, histories = {} } = {}) => {
+const makePaseo = (agents, { sendImpl, histories = {}, timelineSubscriptions = {} } = {}) => {
   const refreshed = [];
   const sent = [];
   const historyReads = [];
@@ -85,10 +85,19 @@ const makePaseo = (agents, { sendImpl, histories = {} } = {}) => {
       ref(id) {
         return {
           refresh: async () => { refreshed.push(id); return { agent: agents[id] ?? null }; },
-          ...(histories[id] === undefined ? {} : { timeline: { refetch: async options => {
-            historyReads.push({ id, options });
-            return typeof histories[id] === 'function' ? histories[id]() : histories[id];
-          } } }),
+          ...(histories[id] === undefined && timelineSubscriptions[id] === undefined ? {} : { timeline: {
+            ...(histories[id] === undefined ? {} : { refetch: async options => {
+              historyReads.push({ id, options });
+              return typeof histories[id] === 'function' ? histories[id]() : histories[id];
+            } }),
+            ...(timelineSubscriptions[id] === undefined ? {} : { subscribe: handler => {
+              timelineSubscriptions[id].handler = handler;
+              const release = () => { timelineSubscriptions[id].released = true; };
+              release.ready = Promise.resolve();
+              release.release = async () => release();
+              return release;
+            } }),
+          } }),
           send: async (text, options) => {
             sent.push({ id, text, options });
             if (sendImpl) await sendImpl(id, text, options);
@@ -188,7 +197,7 @@ const BRIEF_GAP = { leadBrief: 'drift', peerHandback: 'satisfied', leadHandling:
 const NO_ACTION = { leadBrief: 'satisfied', peerHandback: 'satisfied', leadHandling: 'no_action_required' };
 const HANDLED_NO_ACTION = () => ({ ...NO_ACTION });
 
-const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, histories, localGate: caseGate, sendImpl, deferRetryMs, recipientProbeMs, httpTimeoutMs, log, now } = {}) => {
+const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, histories, timelineSubscriptions, localGate: caseGate, sendImpl, deferRetryMs, recipientProbeMs, httpTimeoutMs, log, now } = {}) => {
   const stableRoot = join(home, 'slp-runtime');
   const observer = createSupervisionObserver({
     stableRoot,
@@ -203,7 +212,7 @@ const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, histories, lo
     ...(log === undefined ? {} : { log }),
     ...(now === undefined ? {} : { now }),
   });
-  const paseo = makePaseo(agents, { sendImpl, histories });
+  const paseo = makePaseo(agents, { sendImpl, histories, timelineSubscriptions });
   t.after(() => observer.stop());
   return { observer, paseo, stableRoot };
 };
@@ -1126,6 +1135,80 @@ test('observer: a case-specific report-route message qualifies a Lead correction
   assert.equal(after.lastAssessment.links.handbackCorrection, 'c1');
   assert.deepEqual([after.findings[0].status, after.findings[0].resolvedBy], ['resolved', 'c1']);
   assert.equal(after.state, 'evaluated');
+});
+
+test('observer: an agent-message-only correction replays through the live timeline subscription', async t => {
+  const home = makeHome(t);
+  writeRoutes(home, [route({ pendingDelayMs: 60_000 })]);
+  const firstAsk = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' }]);
+  const first = makeObserver(t, { home, agents: liveAgents(), ask: firstAsk.ask });
+  first.observer.onCreated(peerHook(), first.paseo);
+  first.observer.onTurn(peerTurn(), first.paseo);
+  await first.observer.idle();
+  const [before] = ringRows(home);
+  assert.equal(before.findings[0].status, 'open');
+  await first.observer.stop();
+
+  const original = peerTurn();
+  const subscriptions = { [LEAD]: {} };
+  const secondAsk = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending', handbackCorrection: 'none' }]);
+  const second = makeObserver(t, {
+    home,
+    agents: liveAgents(),
+    ask: secondAsk.ask,
+    timelineSubscriptions: subscriptions,
+    histories: { [PEER]: {
+      agentId: PEER,
+      entries: original.timeline.map(item => ({ turnId: original.turnId, item })),
+      hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false,
+    } },
+  });
+  await second.observer.connect(second.paseo);
+  assert.equal(typeof subscriptions[LEAD].handler, 'function');
+  subscriptions[LEAD].handler({
+    agentId: LEAD,
+    event: { type: 'timeline', item: agentMessage('supervisor-correction', SUP,
+      `Reconcile supervision case ${before.fingerprint}.`) },
+  });
+  await second.observer.idle();
+  const [after] = ringRows(home);
+  assert.equal(secondAsk.calls.length, 1, 'the correction is assessed without agent.turn_started/ended');
+  assert.equal(after.fingerprint, before.fingerprint);
+  assert.equal(after.assessmentsUsed, 2);
+  assert.ok(second.paseo.historyReads.some(read => read.id === PEER), 'exact Peer turn is reconstructed from host history');
+});
+
+test('observer: operator reassessment accepts only a ring-bound case and exact reconstructed Peer turn', async t => {
+  const home = makeHome(t);
+  writeRoutes(home, [route({ pendingDelayMs: 60_000 })]);
+  const firstAsk = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' }]);
+  const first = makeObserver(t, { home, agents: liveAgents(), ask: firstAsk.ask });
+  first.observer.onCreated(peerHook(), first.paseo);
+  first.observer.onTurn(peerTurn(), first.paseo);
+  await first.observer.idle();
+  const [before] = ringRows(home);
+  await first.observer.stop();
+
+  const original = peerTurn();
+  const secondAsk = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending', handbackCorrection: 'none' }]);
+  const second = makeObserver(t, {
+    home,
+    agents: liveAgents(),
+    ask: secondAsk.ask,
+    histories: { [PEER]: {
+      agentId: PEER,
+      entries: original.timeline.map(item => ({ turnId: original.turnId, item })),
+      hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false,
+    } },
+  });
+  const missing = await second.observer.reassess('0'.repeat(64), second.paseo);
+  assert.equal(missing.status, 'not-found');
+  const result = await second.observer.reassess(before.fingerprint, second.paseo);
+  assert.equal(result.status, 'reassessed', JSON.stringify({ result, historyReads: second.paseo.historyReads,
+    diagnostics: second.observer.shadow(second.stableRoot).diagnostics }));
+  assert.equal(result.observation.fingerprint, before.fingerprint);
+  assert.equal(result.observation.assessmentsUsed, 2);
+  assert.equal(secondAsk.calls.length, 1);
 });
 
 for (const [name, sender, reference] of [

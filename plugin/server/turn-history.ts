@@ -1,7 +1,8 @@
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { PluginLifecycleEvents } from "@getpaseo/plugin/server";
 
-type TurnEnded = PluginLifecycleEvents["agent.turn_ended"];
+type HookTurnEnded = PluginLifecycleEvents["agent.turn_ended"];
+export type TurnEndedWithTimeline = HookTurnEnded & { timeline: AgentTimelineItem[] };
 type Page = {
   agentId: string;
   entries: { turnId?: string; item: AgentTimelineItem }[];
@@ -21,10 +22,11 @@ export type TurnHistoryApi = {
 // 0.13+ turn-ended hooks no longer carry history. One bounded tail read
 // supplies evidence only when BOTH edges of the exact turn are visible.
 // Truncated, unlabelled or failed reads cannot establish an observation.
-export async function readTurnHistory(event: TurnEnded, paseo: TurnHistoryApi,
-  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500): Promise<TurnEnded | null> {
+export async function readTurnHistory(event: HookTurnEnded | TurnEndedWithTimeline, paseo: TurnHistoryApi,
+  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500): Promise<TurnEndedWithTimeline | null> {
   if (signal.aborted) return null;
-  if (event.timeline.length) return event; // Legacy hosts retain their payload contract.
+  const legacyTimeline = "timeline" in event && Array.isArray(event.timeline) ? event.timeline : [];
+  if (legacyTimeline.length) return event as TurnEndedWithTimeline; // Legacy hosts retain their payload contract.
   if (event.turnId === null) return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;

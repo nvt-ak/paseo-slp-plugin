@@ -269,6 +269,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'get-supervision-status',
       'get-workspace-workflow',
       'local-target',
+      'reassess-supervision-case',
       'reconcile',
       'refresh-omniroute-models',
       'set-jev',

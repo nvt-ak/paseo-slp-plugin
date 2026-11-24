@@ -34,7 +34,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { PluginHookAgent } from "@getpaseo/plugin/server";
+import type { PluginHookAgent, PluginLifecycleEvents } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
   defaultsActive, effectiveRoute, explicitRoute, isSlpLead, isSlpPeer, isSlpSupervisor,
@@ -186,6 +186,7 @@ type Job =
   // never alias a newer one.
   | { t: "verify-peer"; order: number; leadId: string; peerId: string; peerGen: number | undefined; leadGen: number | undefined }
   | { t: "restore-lead"; order: number; leadId: string; gen: number | undefined }
+  | { t: "operator-reassess"; order: number; leadId: string; row: Observation; resolve(ok: boolean): void }
   | { t: "archive"; order: number; leadId: string | null; agent: PluginHookAgent };
 
 const roleOf = (lane: "room" | "other" | "report"): RecipientRole =>
@@ -293,10 +294,17 @@ type PaseoAgentSnapshot = {
   title?: unknown;
   labels?: Record<string, unknown> | null;
 };
+type HookTurnEnded = PluginLifecycleEvents["agent.turn_ended"];
 type PaseoLike = {
   agents: {
     ref(id: string): {
-      timeline?: ReturnType<TurnHistoryApi["agents"]["ref"]>["timeline"];
+      timeline?: ReturnType<TurnHistoryApi["agents"]["ref"]>["timeline"] & {
+        subscribe?(handler: (event: {
+          agentId: string;
+          event: { type: string; item?: TurnEnded["timeline"][number]; turnId?: string };
+        }) => void): { ready?: Promise<void>; release?(): Promise<void> } |
+          ((() => void) & { ready?: Promise<void>; release?(): Promise<void> });
+      };
       refresh(): Promise<{ agent: PaseoAgentSnapshot | null | undefined } | null>;
       send(text: string, options?: { messageId?: string }): Promise<void>;
     };
@@ -380,6 +388,10 @@ export function createSupervisionObserver(deps: ObserverDeps) {
   const leadStarts = new Map<string, number>(); // leadId\0turnId → callback order
   const startMeta = new Map<string, { seq: number; overlapped: boolean; at: number }>();
   const openTurns = new Map<string, Set<string>>(); // leadId → started-not-ended turnIds
+  // Live timeline observation closes the lifecycle blind spot where an
+  // agent_message is appended to a Lead without starting/ending a turn.
+  // Subscriptions are process-owned and released on archive/stop.
+  const timelineWatches = new Map<string, { ready: Promise<void>; release(): Promise<void> | void }>();
   const routeReasons = new Map<string, string>();
   const notifyReasonFor = new Map<string, string>(); // leadId → recipient the notify-… reason was recorded for
   const probedAt = new Map<string, number>(); // `${leadId}\0${recipient}` → last display-only probe
@@ -758,6 +770,48 @@ export function createSupervisionObserver(deps: ObserverDeps) {
   const startKey = (leadId: string, turnId: string | null): string | null =>
     turnId === null ? null : `${leadId}\0${turnId}`;
 
+  function onTimelineItems(agent: PluginHookAgent, items: TurnEnded["timeline"], paseo: PaseoLike): void {
+    if (signal.aborted || items.length === 0 || tombstoned(agent.id)) return;
+    const event: TurnEnded = { agent, turnId: null, outcome: { kind: "completed" }, timeline: items };
+    onTurn(event, paseo);
+  }
+
+  function ensureTimelineWatch(agent: PluginHookAgent, paseo: PaseoLike): void {
+    if (signal.aborted || !isSlpLead(agent.provider) || timelineWatches.has(agent.id)) return;
+    const timeline = paseo.agents.ref(agent.id).timeline;
+    if (typeof timeline?.subscribe !== "function") return;
+    try {
+      const subscription = timeline.subscribe(update => {
+        if (signal.aborted || update.agentId !== agent.id) return;
+        if (update.event.type === "timeline" && update.event.turnId === undefined && update.event.item !== undefined) {
+          onTimelineItems(agent, [update.event.item], paseo);
+          return;
+        }
+        // The SDK explicitly does not replay events missed during reconnect.
+        // Reconcile the bounded unlabelled tail after restoration/replacement;
+        // `seen` keeps repeated snapshots idempotent.
+        if (update.event.type === "subscription_restored" || update.event.type === "replacement") {
+          void timeline.refetch({ direction: "tail", limit: 500, projection: "projected" }).then(page => {
+            if (signal.aborted || page.agentId !== agent.id || page.error || page.reset || page.staleCursor || page.gap || page.entries.length > 500) return;
+            const items = page.entries.filter(row => row.turnId === undefined).map(row => row.item);
+            for (const item of items) onTimelineItems(agent, [item], paseo);
+          }).catch(() => { diag("timeline-reconcile-failed"); });
+        }
+      });
+      const release = typeof subscription === "function"
+        ? async () => { subscription(); }
+        : async () => { await subscription.release?.(); };
+      const ready = subscription.ready ?? Promise.resolve();
+      timelineWatches.set(agent.id, { ready, release });
+      void ready.catch(() => {
+        timelineWatches.delete(agent.id);
+        diag("timeline-subscribe-failed");
+      });
+    } catch {
+      diag("timeline-subscribe-failed");
+    }
+  }
+
   function onCreated(agent: PluginHookAgent, paseo: PaseoLike): void {
     if (signal.aborted) return;
     lastPaseo = paseo;
@@ -771,6 +825,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
         return;
       }
       discoverLead(agent);
+      ensureTimelineWatch(agent, paseo);
       return;
     }
     if (gateUp && isSlpPeer(agent.provider) && agent.parentAgentId !== null && candidateLead(agent.parentAgentId)) {
@@ -802,6 +857,9 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     archiveGen.set(agent.id, (archiveGen.get(agent.id) ?? 0) + 1);
     archivedNow.add(agent.id);
     knownLeads.delete(agent.id);
+    const watch = timelineWatches.get(agent.id);
+    timelineWatches.delete(agent.id);
+    if (watch !== undefined) void Promise.resolve(watch.release()).catch(() => undefined);
     // Enqueue BEFORE the peers sweep so the job resolves its lead
     // dimension while the membership entry still exists.
     enqueue({
@@ -832,7 +890,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     openTurns.delete(agent.id);
   }
 
-  function onStart(event: TurnStarted): void {
+  function onStart(event: TurnStarted, paseo?: PaseoLike): void {
     if (signal.aborted) return;
     // A start inside a paused window is never recorded — its end will be
     // dropped at the hook anyway, and the entry would orphan into
@@ -841,6 +899,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     sweepRetention();
     if (!isSlpLead(event.agent.provider) || tombstoned(event.agent.id)) return;
     discoverLead(event.agent);
+    if (paseo !== undefined) { lastPaseo = paseo; ensureTimelineWatch(event.agent, paseo); }
     if (routeFor(event.agent.id) === null) return;
     const seq = ++order;
     // Null ids cannot be reliably matched; repeated starts keep the earliest
@@ -865,8 +924,15 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     }
   }
 
-  function onTurn(event: TurnEnded, paseo: PaseoLike): void {
+  function onTurn(incoming: HookTurnEnded | TurnEnded, paseo: PaseoLike): void {
     if (signal.aborted) return;
+    // Paseo 0.17 hooks carry only the turn identity/outcome. Retain support
+    // for older hosts and synthetic timeline-subscription events while the
+    // bounded history reader reconstructs evidence for the current hook.
+    const event: TurnEnded = {
+      ...incoming,
+      timeline: "timeline" in incoming && Array.isArray(incoming.timeline) ? incoming.timeline : [],
+    };
     lastPaseo = paseo;
     const gate = observeGate();
     if (!gate.ok) {
@@ -884,7 +950,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       return;
     }
     const isLead = isSlpLead(event.agent.provider);
-    if (isLead) discoverLead(event.agent);
+    if (isLead) { discoverLead(event.agent); ensureTimelineWatch(event.agent, paseo); }
     // Peer membership: known-verified pairs observe directly; unknown pairs
     // queue a refresh-verified restore first (post-restart self-healing —
     // "restore discovery only after read-only refresh verifies active
@@ -963,6 +1029,94 @@ export function createSupervisionObserver(deps: ObserverDeps) {
    *  ring supplies ids only; the original Peer turn is fetched from the host
    *  and must reproduce the persisted fingerprint through the normal capture
    *  path. Missing, inaccessible or mismatched history establishes no case. */
+  async function rehydrateCase(
+    row: Observation,
+    paseo: PaseoLike,
+    eventOrder: number,
+    route: EffectiveRoute,
+    anchorSenders: Set<string> | null,
+  ): Promise<{ item: Case; reportRouteSupervisorId: string | null } | null> {
+    if (signal.aborted || cases.has(row.fingerprint) || cases.size >= MAX_CASES || !observeGate().ok) return null;
+    let lead, peer;
+    try {
+      [lead, peer] = await Promise.all([
+        bounded(paseo.agents.ref(row.leadAgentId).refresh(), signal),
+        bounded(paseo.agents.ref(row.peerId).refresh(), signal),
+      ]);
+    } catch {
+      if (!signal.aborted) diag("case-replay-refresh-failed");
+      return null;
+    }
+    if (signal.aborted || !observeGate().ok || routeKeyOf(routeFor(row.leadAgentId)) !== routeKeyOf(route)) return null;
+    const leadAgent = lead?.agent;
+    const peerAgent = peer?.agent;
+    if (!leadAgent || leadAgent.id !== row.leadAgentId || leadAgent.archivedAt !== null || leadAgent.status === "closed" ||
+        !isSlpLead(leadAgent.provider) ||
+        (route.source === "route" && leadAgent.workspaceId !== route.leadWorkspaceId) ||
+        !peerAgent || peerAgent.id !== row.peerId || peerAgent.archivedAt !== null || peerAgent.status === "closed" ||
+        !isSlpPeer(peerAgent.provider) || peerAgent.labels?.["paseo.parent-agent-id"] !== row.leadAgentId) {
+      diag("case-replay-agent-mismatch");
+      return null;
+    }
+    let reportRouteSupervisorId = route.supervisorAgentId;
+    if (route.supervisorAgentId === null) {
+      const parentId = leadAgent.labels?.["paseo.parent-agent-id"];
+      // A timeline-triggered replay must prove the authenticated sender. An
+      // explicit operator reassessment has no sender; it instead proves the
+      // current report route from fresh Lead + Supervisor snapshots.
+      if (typeof parentId !== "string" || (anchorSenders !== null && !anchorSenders.has(parentId))) {
+        diag("case-replay-report-route-mismatch");
+        return null;
+      }
+      let supervisor;
+      try {
+        supervisor = await bounded(paseo.agents.ref(parentId).refresh(), signal);
+      } catch {
+        if (!signal.aborted) diag("case-replay-supervisor-refresh-failed");
+        return null;
+      }
+      if (signal.aborted || !observeGate().ok || routeKeyOf(routeFor(row.leadAgentId)) !== routeKeyOf(route)) return null;
+      const supervisorAgent = supervisor?.agent;
+      if (!supervisorAgent || supervisorAgent.id !== parentId || supervisorAgent.archivedAt !== null ||
+          supervisorAgent.status === "closed" || !isSlpSupervisor(supervisorAgent.provider)) {
+        diag("case-replay-supervisor-mismatch");
+        return null;
+      }
+      reportRouteSupervisorId = parentId;
+    }
+    const historyEvent: TurnEnded = {
+      agent: {
+        id: row.peerId,
+        provider: peerAgent.provider as string,
+        parentAgentId: row.leadAgentId,
+        workspaceId: typeof peerAgent.workspaceId === "string" ? peerAgent.workspaceId : null,
+        cwd: typeof peerAgent.cwd === "string" ? peerAgent.cwd : "",
+        title: typeof peerAgent.title === "string" ? peerAgent.title : null,
+        background: false,
+        metadata: {},
+      },
+      turnId: row.peerTurnId,
+      outcome: { kind: "completed" },
+      timeline: [],
+    };
+    const observed = await readTurnHistory(historyEvent, paseo, signal);
+    if (signal.aborted || !observeGate().ok || cases.has(row.fingerprint)) return null;
+    if (observed === null) { diag("case-replay-history-unavailable"); return null; }
+    const captured = capture(observed, { has: candidateLead });
+    if (captured?.kind !== "peer" || captured.id !== row.fingerprint || captured.leadId !== row.leadAgentId ||
+        captured.peerId !== row.peerId || captured.turnId !== row.peerTurnId) {
+      diag("case-replay-fingerprint-mismatch");
+      return null;
+    }
+    knownLeads.set(row.leadAgentId, { workspaceId: typeof leadAgent.workspaceId === "string" ? leadAgent.workspaceId : null });
+    peers.set(row.peerId, row.leadAgentId);
+    seen.set(captured.id, now());
+    const item = openPeerCase(captured, route, Math.max(0, eventOrder - 1), row);
+    cases.set(item.id, item);
+    recordRing(item, "observed", "case-replayed");
+    return { item, reportRouteSupervisorId };
+  }
+
   async function rehydrateReferencedCases(
     event: Extract<Capture, { kind: "lead" }>,
     paseo: PaseoLike,
@@ -986,80 +1140,10 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       return anchorSenders.size === 0 ? [] : [{ row, anchorSenders }];
     });
     for (const { row, anchorSenders } of entries) {
-      if (signal.aborted || cases.has(row.fingerprint) || cases.size >= MAX_CASES || !observeGate().ok) return verifiedReportRoutes;
-      let lead, peer;
-      try {
-        [lead, peer] = await Promise.all([
-          bounded(paseo.agents.ref(row.leadAgentId).refresh(), signal),
-          bounded(paseo.agents.ref(row.peerId).refresh(), signal),
-        ]);
-      } catch {
-        if (!signal.aborted) diag("case-replay-refresh-failed");
-        continue;
+      const replayed = await rehydrateCase(row, paseo, eventOrder, route, anchorSenders);
+      if (replayed?.reportRouteSupervisorId !== null && replayed?.reportRouteSupervisorId !== undefined) {
+        verifiedReportRoutes.set(replayed.item.id, replayed.reportRouteSupervisorId);
       }
-      if (signal.aborted || !observeGate().ok || routeKeyOf(routeFor(row.leadAgentId)) !== routeKeyOf(route)) return verifiedReportRoutes;
-      const leadAgent = lead?.agent;
-      const peerAgent = peer?.agent;
-      if (!leadAgent || leadAgent.id !== row.leadAgentId || leadAgent.archivedAt !== null || leadAgent.status === "closed" ||
-          !isSlpLead(leadAgent.provider) ||
-          (route.source === "route" && leadAgent.workspaceId !== route.leadWorkspaceId) ||
-          !peerAgent || peerAgent.id !== row.peerId || peerAgent.archivedAt !== null || peerAgent.status === "closed" ||
-          !isSlpPeer(peerAgent.provider) || peerAgent.labels?.["paseo.parent-agent-id"] !== row.leadAgentId) {
-        diag("case-replay-agent-mismatch");
-        continue;
-      }
-      let reportRouteSupervisorId = route.supervisorAgentId;
-      if (route.supervisorAgentId === null) {
-        const parentId = leadAgent.labels?.["paseo.parent-agent-id"];
-        if (typeof parentId !== "string" || !anchorSenders.has(parentId)) {
-          diag("case-replay-report-route-mismatch");
-          continue;
-        }
-        let supervisor;
-        try {
-          supervisor = await bounded(paseo.agents.ref(parentId).refresh(), signal);
-        } catch {
-          if (!signal.aborted) diag("case-replay-supervisor-refresh-failed");
-          continue;
-        }
-        if (signal.aborted || !observeGate().ok || routeKeyOf(routeFor(row.leadAgentId)) !== routeKeyOf(route)) return verifiedReportRoutes;
-        const supervisorAgent = supervisor?.agent;
-        if (!supervisorAgent || supervisorAgent.id !== parentId || supervisorAgent.archivedAt !== null ||
-            supervisorAgent.status === "closed" || !isSlpSupervisor(supervisorAgent.provider)) {
-          diag("case-replay-supervisor-mismatch");
-          continue;
-        }
-        reportRouteSupervisorId = parentId;
-      }
-      const historyEvent: TurnEnded = {
-        agent: {
-          id: row.peerId,
-          provider: peerAgent.provider as string,
-          parentAgentId: row.leadAgentId,
-          workspaceId: typeof peerAgent.workspaceId === "string" ? peerAgent.workspaceId : null,
-          cwd: typeof peerAgent.cwd === "string" ? peerAgent.cwd : "",
-          title: typeof peerAgent.title === "string" ? peerAgent.title : null,
-        },
-        turnId: row.peerTurnId,
-        outcome: { kind: "completed" },
-        timeline: [],
-      };
-      const observed = await readTurnHistory(historyEvent, paseo, signal);
-      if (signal.aborted || !observeGate().ok || cases.has(row.fingerprint)) return verifiedReportRoutes;
-      if (observed === null) { diag("case-replay-history-unavailable"); continue; }
-      const captured = capture(observed, { has: candidateLead });
-      if (captured?.kind !== "peer" || captured.id !== row.fingerprint || captured.leadId !== row.leadAgentId ||
-          captured.peerId !== row.peerId || captured.turnId !== row.peerTurnId) {
-        diag("case-replay-fingerprint-mismatch");
-        continue;
-      }
-      knownLeads.set(row.leadAgentId, { workspaceId: typeof leadAgent.workspaceId === "string" ? leadAgent.workspaceId : null });
-      peers.set(row.peerId, row.leadAgentId);
-      seen.set(captured.id, now());
-      const item = openPeerCase(captured, route, Math.max(0, eventOrder - 1), row);
-      cases.set(item.id, item);
-      if (reportRouteSupervisorId !== null) verifiedReportRoutes.set(item.id, reportRouteSupervisorId);
-      recordRing(item, "observed", "case-replayed");
     }
     return verifiedReportRoutes;
   }
@@ -1067,7 +1151,10 @@ export function createSupervisionObserver(deps: ObserverDeps) {
   // --- queue machinery ------------------------------------------------------
 
   function enqueue(job: Job): void {
-    if (signal.aborted) return;
+    if (signal.aborted) {
+      if (job.t === "operator-reassess") job.resolve(false);
+      return;
+    }
     // Invalidation precedes the drop decision — a queue-full drop still
     // means "an event existed that no evaluation basis may ignore": the
     // global version re-arms drain scheduling, the per-lead pending
@@ -1086,6 +1173,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       }
       diagnostics.droppedEvents += 1;
       diag(VISIBILITY.queueOverflow);
+      if (job.t === "operator-reassess") job.resolve(false);
       // Metadata-only diagnostic record for a dropped capture — the case
       // never existed, so there is nothing else to persist.
       if (job.t === "turn-end" && job.capture.kind === "peer") recordDropped(job.capture, VISIBILITY.queueOverflow);
@@ -1206,6 +1294,36 @@ export function createSupervisionObserver(deps: ObserverDeps) {
         archivedNow.delete(job.peerId);
         peers.set(job.peerId, job.leadId);
       } catch { /* unverified — subsequent turn events retry */ }
+      return;
+    }
+    if (job.t === "operator-reassess") {
+      if (paseo === undefined || signal.aborted || !observeGate().ok) { job.resolve(false); return; }
+      if (!knownLeads.has(job.leadId)) {
+        try {
+          const refreshed = await bounded(paseo.agents.ref(job.leadId).refresh(), signal);
+          const agent = refreshed?.agent;
+          if (!agent || agent.id !== job.leadId || agent.archivedAt !== null || agent.status === "closed" ||
+              !isSlpLead(agent.provider)) { job.resolve(false); return; }
+          knownLeads.set(job.leadId, { workspaceId: typeof agent.workspaceId === "string" ? agent.workspaceId : null });
+        } catch { job.resolve(false); return; }
+      }
+      const route = routeFor(job.leadId);
+      if (route === null) { job.resolve(false); return; }
+      const active = cases.get(job.row.fingerprint);
+      if (active !== undefined) {
+        if (active.assessments >= MAX_ASSESSMENTS) { job.resolve(false); return; }
+        // An explicit operator action authorizes one fresh judgment over the
+        // currently retained evidence. It does not bypass the global ceiling.
+        active.answers = {};
+        active.links = { answers: {}, candidates: new Map() };
+        active.packetHash = null;
+        active.dirty = true;
+        active.evidenceVersion += 1;
+        job.resolve(true);
+        return;
+      }
+      const replayed = await rehydrateCase(job.row, paseo, job.order, route, null);
+      job.resolve(replayed !== null);
       return;
     }
     // turn-end
@@ -2278,11 +2396,82 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     };
   }
 
+  /** Attach timeline observation for persisted/explicit Leads after a plugin
+   *  reload, even when no new lifecycle event has occurred yet. The connected
+   *  SDK arrives through an RPC or hook; defaults without any prior evidence
+   *  remain lifecycle-discovered because this API intentionally has no broad
+   *  agent-list authority. */
+  async function connect(paseo: PaseoLike): Promise<void> {
+    if (signal.aborted) return;
+    lastPaseo = paseo;
+    const config = readConfig();
+    const leadIds = new Set<string>([
+      ...(config?.routes.filter(route => route.mode !== "off").map(route => route.leadAgentId) ?? []),
+      ...[...loadRing().values()].map(row => row.leadAgentId),
+    ]);
+    await Promise.all([...leadIds].map(async leadId => {
+      if (signal.aborted || timelineWatches.has(leadId) || tombstoned(leadId)) return;
+      try {
+        const refreshed = await bounded(paseo.agents.ref(leadId).refresh(), signal);
+        const agent = refreshed?.agent;
+        if (!agent || agent.id !== leadId || agent.archivedAt !== null || agent.status === "closed" ||
+            !isSlpLead(agent.provider)) return;
+        const hook: PluginHookAgent = {
+          id: leadId,
+          provider: agent.provider as string,
+          parentAgentId: typeof agent.labels?.["paseo.parent-agent-id"] === "string"
+            ? agent.labels["paseo.parent-agent-id"] as string : null,
+          workspaceId: typeof agent.workspaceId === "string" ? agent.workspaceId : null,
+          cwd: typeof agent.cwd === "string" ? agent.cwd : "",
+          title: typeof agent.title === "string" ? agent.title : null,
+          background: false,
+          metadata: {},
+        };
+        discoverLead(hook);
+        ensureTimelineWatch(hook, paseo);
+        await timelineWatches.get(leadId)?.ready;
+      } catch {
+        if (!signal.aborted) diag("timeline-bootstrap-failed");
+      }
+    }));
+  }
+
+  /** Operator recovery path for a known metadata-ring case. Evidence is never
+   *  accepted from the RPC input: the queue refreshes the bound agents and
+   *  exact Peer turn, then reproduces the persisted fingerprint through
+   *  `capture()` before allowing a fresh assessment. */
+  async function reassess(caseId: string, paseo: PaseoLike) {
+    lastPaseo = paseo;
+    const output = (status: "reassessed" | "not-found" | "not-replayable" | "assessment-ceiling" | "gate-blocked",
+      reason: string | null, observation: Observation | null = null) => ({
+      schemaVersion: 1 as const, caseId, status, observation, reason,
+    });
+    const row = loadRing().get(caseId) ?? null;
+    if (row === null) return output("not-found", "case-not-found");
+    if (row.peerTurnId === null || Date.parse(row.observedAt) + CASE_LIFE_MS <= now() ||
+        !row.findings.some(finding => finding.status === "open")) {
+      return output("not-replayable", "case-not-open", row);
+    }
+    if (row.assessmentsUsed >= MAX_ASSESSMENTS) return output("assessment-ceiling", VISIBILITY.assessmentCeiling, row);
+    const gate = observeGate();
+    if (!gate.ok) return output("gate-blocked", gate.reason, row);
+    const ok = await new Promise<boolean>(resolve => enqueue({
+      t: "operator-reassess", order: ++order, leadId: row.leadAgentId, row, resolve,
+    }));
+    await idle();
+    const current = loadRing().get(caseId) ?? row;
+    return ok ? output("reassessed", null, current) : output("not-replayable", "case-replay-failed", current);
+  }
+
   async function stop(): Promise<void> {
     if (stopped) return;
     stopped = true;
     abort.abort();
     if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    const releases = [...timelineWatches.values()].map(watch => Promise.resolve(watch.release()).catch(() => undefined));
+    timelineWatches.clear();
+    await Promise.all(releases);
+    for (const job of jobs) if (job.t === "operator-reassess") job.resolve(false);
     jobs.length = 0;
     // Wait for an in-flight drain to detach (bounded awaits reject on abort).
     while (running) await new Promise(resolve => setTimeout(resolve, 10));
@@ -2329,13 +2518,14 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     return {
       cases: cases.size, seen: seen.size, sentCalls: sentCalls.size, peers: peers.size,
       knownLeads: knownLeads.size, archiveGen: archiveGen.size, archivedNow: archivedNow.size,
+      timelineWatches: timelineWatches.size,
       leadStarts: leadStarts.size, startMeta: startMeta.size, openTurns: openTurns.size,
       routeReasons: routeReasons.size, enqPending: enqPending.size,
       ring: ring?.size ?? 0, deliveries: deliveries.size(),
     };
   }
 
-  return { onCreated, onArchived, onStart, onTurn, shadow, stop, idle, retainedBodies, retentionSizes, signal };
+  return { connect, onCreated, onArchived, onStart, onTurn, reassess, shadow, stop, idle, retainedBodies, retentionSizes, signal };
 }
 
 export type SupervisionObserver = ReturnType<typeof createSupervisionObserver>;

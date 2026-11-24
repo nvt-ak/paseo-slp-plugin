@@ -12,11 +12,11 @@ a "no plugin change" outcome.
 
 | Package | Pinned | Assessed | Coverage | Date | Outcome |
 |---|---|---|---|---|---|
-| `@getpaseo/plugin` | 0.15.2 | 0.15.2 | Full public diff: lifecycle hook rename/addHook, worktree hooks, internal/lifecycle export; no live probe | 2026-11-06 | SDK updated; legacy `on`/`before` kept (host 0.15 maps them; `addHook` absent on 0.11–0.14); migrate before the 2027-04-30 removal |
-| `@getpaseo/client` | 0.15.2 | 0.15.2 | Public declarations; SLP has no direct client import | 2026-11-06 | SDK updated; bundle cache and keep-terminals APIs not adopted |
-| `@getpaseo/protocol` | 0.15.2 | 0.15.2 | Consumed agent-types/messages/config modules; generated outbound validators not exhaustive | 2026-11-06 | Root and plugin runtime pins aligned; `sub_agent.log` now optional (SLP only produces it) |
-| `@getpaseo/server` | unpinned host; CI/container parity 0.15.2 | 0.15.2 | persisted-config, plugin lifecycle/process protocol, plugin-provider; not full host | 2026-11-06 | Config mirror accepts `daemon.usage`, `agents.resumeOnStartup`/`resumePrompt`; opt-in agent resume vs seat role/Desk correlation unverified |
-| `@getpaseo/cli` | unpinned host; CI/container 0.15.2 | 0.15.2 | Release notes and changed daemon stop/restart/status commands | 2026-11-06 | `--keep-terminals` additive; no CLI adaptation; CI parity host raised from 0.11.2 |
+| `@getpaseo/plugin` | 0.17.3 | 0.17.3 | Consumed lifecycle/open/create declarations, compilePlugin, targeted tests, live plugin reload; broader public diff unresolved | 2026-11-24 | Adapted timeline-free turn hooks plus 0.17 agent/create/open metadata; legacy `on`/`before` retained |
+| `@getpaseo/client` | 0.17.3 | 0.17.3 | Typecheck and installed declarations; SLP has no direct client import; broader public diff unresolved | 2026-11-24 | Pin aligned with the live daemon; no client API adopted |
+| `@getpaseo/protocol` | 0.17.3 | 0.17.3 | Consumed agent/profile types, typecheck and targeted tests; generated outbound validators not exhaustive | 2026-11-24 | Root and plugin runtime pins aligned; profile settings retain their persisted `options`/legacy `featureValues` representation |
+| `@getpaseo/server` | unpinned host; live daemon 0.17.3; CI/container parity 0.15.2 | 0.17.3 (consumed config/profile surface only) | Live status/reload plus persisted profile compatibility; no full host diff or container parity bump | 2026-11-24 | Daemon 0.17.3 qualified only for the repaired plugin load and profile transaction surface; broader host remains partial |
+| `@getpaseo/cli` | unpinned host; PATH binary 0.15.2; CI/container 0.15.2 | 0.15.2 | Version/status observation only | 2026-11-24 | Local CLI remains older than daemon and cannot invoke plugin RPCs; no CLI update in this change |
 
 `requirements.paseo` in `plugin/paseo-plugin.json` is `>=0.11.0` for native
 screen/sidebar support on daemon and app. Keep the field present. That current
@@ -30,6 +30,12 @@ The assessments remain partial. The 2026-11-06 follow-up covers 0.15.1 (Windows 
 unconsumed host internals remain unassessed; subsequent syncs start at 0.10.0
 for those surfaces. No live 0.11.2, 0.12.0 or 0.14.0 daemon/plugin cutover was performed.
 Supervision fixtures were recorded on host 0.9.1 and have not been re-recorded.
+
+The 2026-11-24 sync is deliberately limited to consumed 0.17.3 surfaces. It
+does not claim a full 0.15.2→0.17.3 public diff, a CLI upgrade, container parity,
+or E2E acceptance. The full local suite has unrelated/baseline failures in Desk
+placement/task-execution and macOS `/tmp` realpath expectations; focused SDK,
+transaction, turn-history, supervision and entrypoint checks pass.
 
 `plugin/server/config-view.ts` parses config without stripping a UTF-8 BOM,
 which daemon 0.9.2 accepts. Mirroring that behavior remains undecided; a docs

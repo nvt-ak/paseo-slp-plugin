@@ -8,7 +8,7 @@ import type { PluginServerContribution } from "@getpaseo/plugin/server";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { activate, reconcile, deactivate, status, localTarget, catalog, setLanguage, getRoleRouting, setRoleRouting, getPeerPool, setPeerPool, getJev, getRoutingObservations, setJev, setJevKey, testJev, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "./shared/contracts.ts";
-import { disableSupervisionNotifications, getSupervision, getSupervisionStatus, setSupervision } from "./shared/supervision.ts";
+import { disableSupervisionNotifications, getSupervision, getSupervisionStatus, reassessSupervisionCase, setSupervision } from "./shared/supervision.ts";
 import { enforcementStatus, enforcementRecoverLock, enforcementRuntimePin } from "./shared/enforcement.ts";
 import type { Manager } from "./shared/contracts.ts";
 import { loadCatalog } from "./server/provider-catalog.ts";
@@ -133,10 +133,29 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   const supervision = createSupervisionState({
     shadow: stableRoot => observer?.shadow(stableRoot) ?? null,
   });
-  server.handle(getSupervision, input => supervision.getSupervision(input));
-  server.handle(setSupervision, (input, { paseo }) => supervision.setSupervision(input, paseo));
+  server.handle(getSupervision, async (input, { paseo }) => {
+    const result = await supervision.getSupervision(input);
+    if (result.observations !== null) {
+      await observer?.connect(paseo);
+      return await supervision.getSupervision(input);
+    }
+    return result;
+  });
+  server.handle(setSupervision, async (input, { paseo }) => {
+    const result = await supervision.setSupervision(input, paseo);
+    if (result.observations !== null) await observer?.connect(paseo);
+    return result;
+  });
   server.handle(getSupervisionStatus, input => supervision.getStatus(input));
   server.handle(disableSupervisionNotifications, (input, { paseo }) => supervision.disableNotifications(input, paseo));
+  server.handle(reassessSupervisionCase, async (input, { paseo }) => {
+    const binding = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
+    if (observer === null || observer.shadow(binding.stableRoot) === null) {
+      return { schemaVersion: 1 as const, caseId: input.caseId, status: "not-replayable" as const,
+        observation: null, reason: "observer-not-serving-target" };
+    }
+    return observer.reassess(input.caseId, paseo);
+  });
   // Phase 2 (settings-driven-providers.md): the hook-family thin aliases
   // need the two halves the sentinel gate cannot supply — role-bundle
   // injection at agent.create and the session-open grant overlay. Both hooks
@@ -280,7 +299,7 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   const ob = observer;
   const offCreated = ob === null ? null : server.on("agent.created", (event, { paseo }) => ob.onCreated(event.agent, paseo));
   const offArchived = ob === null ? null : server.on("agent.archived", (event, { paseo }) => ob.onArchived(event.agent, paseo));
-  const offStarted = ob === null ? null : server.on("agent.turn_started", event => ob.onStart(event));
+  const offStarted = ob === null ? null : server.on("agent.turn_started", (event, { paseo }) => ob.onStart(event, paseo));
   const offEnded = ob === null ? null : server.on("agent.turn_ended", (event, { paseo }) => ob.onTurn(event, paseo));
   return () => {
     offAgentCreate();

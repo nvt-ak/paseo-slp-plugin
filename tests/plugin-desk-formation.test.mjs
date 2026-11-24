@@ -767,6 +767,18 @@ for(const shape of ['none','selection'])test('v2 Peer formation waits for a prov
  assert.deepEqual(f.effects.map(e=>e.kind),['create','send']);
 });
 
+test('v2 Peer formation waits when a ready provider has not published its model catalog yet',async t=>{
+ const f=await realPeerFixture(t,'off',1,'codex',{budgetMs:2000,pollMs:5});f.catalog.version=2;
+ for(const option of f.options){Object.assign(option,{displayName:'Fixture',description:'Bounded coding',effortPolicy:{kind:'fixed',thinkingOptionId:'high'},runtimeRule:'none'});delete option.thinkingOptionId;}
+ f.savePool();let reads=0;
+ const base={provider:'slp-codex-peer',enabled:true,status:'ready',modes:[{id:'full-access'}]};
+ f.host.providers.snapshot=async()=>({entries:[++reads<3?base:{...base,models:[{id:'model/variant',thinkingOptions:[{id:'low'},{id:'high'}]}]}]});
+ assert.equal(await f.planner.preflightPeer(f.row,f.input),null);
+ assert.ok(reads>=3,'the incomplete ready snapshot is observed again before preflight');
+ assert.equal(f.decisions(),0,'provider warm-up never invokes Jev');
+ assert.deepEqual(f.effects,[]);
+});
+
 test('v2 Peer formation still refuses a provider that stays loading past the warm-up budget',async t=>{
  const f=await realPeerFixture(t,'off',1,'codex',{budgetMs:30,pollMs:5});f.catalog.version=2;
  for(const option of f.options){Object.assign(option,{displayName:'Fixture',description:'Bounded coding',effortPolicy:{kind:'fixed',thinkingOptionId:'high'},runtimeRule:'none'});delete option.thinkingOptionId;}
