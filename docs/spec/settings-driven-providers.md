@@ -61,6 +61,11 @@ Apply only when every other provider field still matches the journal and the
 complete provider exactly matches the catalog SLP currently generates. Any
 different model or any other provider edit remains `OWNERSHIP_DRIFT`.
 
+An administrator may also set an otherwise unchanged owned provider to
+`enabled:false`. Apply preserves that disabled preference in the next receipt
+instead of treating it as ownership drift; it never uses this exception to
+enable an unavailable provider. Other provider-field edits remain owned drift.
+
 Configuration planning, journal identity, recovery and semantic restoration
 belong to `config-view.ts`, `config-transaction.ts`, `journal.ts` and
 `manager.ts`. `profiles` and `initialProfileFamily` RPC inputs remain supported
@@ -103,8 +108,12 @@ their historical all-shim plan and exact domain.
 Custom is the user-facing name of the first-class `omniroute` hook family, which
 is backed by the Codex executable. Its
 endpoint and cached model IDs are plugin state, while its write-only bearer key
-is a separate `0600` file. The key is injected only at session open and never
-enters provider config, journals, receipts, catalogs or logs. This plugin setting
+is a separate `0600` file. Activation projects the non-secret endpoint and a
+fixed non-secret `OPENAI_API_KEY` sentinel into provider env because Paseo must
+construct Codex's custom `model_provider` before `session_open`; the hook then
+replaces that sentinel with the real key for the launch. The real key is
+injected only at session open and never enters provider config, journals,
+receipts, catalogs or logs. This plugin setting
 exists because the invariant is secure host-session injection; protocol and
 harness files have no credential boundary capable of enforcing it.
 

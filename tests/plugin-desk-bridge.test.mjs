@@ -45,7 +45,7 @@ import { roleBundle } from '../plugin/server/runtime/cli/role-bundle.ts';
 import { spawnKit } from '../plugin/server/runtime/cli/spawn-kit.ts';
 import { SETTLEMENT_VIA } from '../plugin/server/runtime/cli/report-records.ts';
 import { decideDeskHandback } from '../plugin/server/desk-handback.ts';
-import { DESK_TOOL_CATALOG } from '../plugin/server/desk-bridge.ts';
+import { DESK_TOOL_CATALOG, formationMembershipRepoKey } from '../plugin/server/desk-bridge.ts';
 import { sha256Hex } from '../plugin/server/config-view.ts';
 import {
   DESK_BRIDGE_PROTOCOL,
@@ -101,6 +101,18 @@ const LIVE_AGENT = { provider: PROVIDER, workspaceId: 'wks-1', archivedAt: null 
 // ---------------------------------------------------------------------------
 // lifecycle — bind, modes, lock, stop
 // ---------------------------------------------------------------------------
+
+test('workspace-scoped formation reads an explicit Git target from the repository namespace', () => {
+  const target = '/work/repo/.git';
+  assert.equal(
+    formationMembershipRepoKey({ hostId: 'local-workspace' }, target),
+    repoKeyFor({ hostId: 'local', gitCommonDir: target }),
+  );
+  assert.equal(
+    formationMembershipRepoKey({ hostId: 'local' }, target),
+    repoKeyFor({ hostId: 'local', gitCommonDir: target }),
+  );
+});
 
 test('start binds the socket 0600 under enforcement/, takes the repo lock, stop cleans up', async t => {
   const f = await started(t);

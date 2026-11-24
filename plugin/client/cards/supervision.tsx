@@ -46,7 +46,7 @@ import {
 } from "../supervision-form.ts";
 import type { AgentChoice, AgentDirectoryEntry, SupervisionForm } from "../supervision-form.ts";
 import type { Colors } from "../ui-kit.tsx";
-import { Badge, Button, Card, CheckRow, ChipSelect, Collapse, Field, styles, SwitchRow } from "../ui-kit.tsx";
+import { Badge, Button, Card, CheckRow, ChipSelect, Collapse, Field, styles, SummaryTile, SwitchRow } from "../ui-kit.tsx";
 import type { JevCardState } from "./jev.tsx";
 
 type Navigation = { openAgent(input: { agentId: string }): void } | undefined;
@@ -372,15 +372,21 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
   return (
     <Card
       colors={colors}
-      title="Supervision"
-      subtitle="Checks how each Lead briefs its Peers and handles their hand-backs, and can alert a Supervisor."
+      title="Monitoring policy"
+      subtitle="Choose what to monitor and what happens when Jev confirms a communication issue."
     >
+      <View style={styles.summaryGrid}>
+        <SummaryTile colors={colors} label="Monitoring" value={capabilityOn ? "On" : "Off"} tone={capabilityOn ? "good" : "neutral"} />
+        <SummaryTile colors={colors} label="Coverage" value={form.scope === "all" ? "All Leads" : "Selected Leads"} />
+        <SummaryTile colors={colors} label="Response" value={form.mode === "notify" ? "Alert Supervisor" : "Record only"} />
+        <SummaryTile colors={colors} label="Findings" value={String(summary.issues.length)} tone={summary.issues.length > 0 ? "warning" : "neutral"} />
+      </View>
       <SwitchRow
         colors={colors}
         checked={capabilityOn || consentOpen}
         disabled={!target || !readiness.ready || jev.capabilityBusy || jev.view === null}
         onToggle={next => { void setCapability(next); }}
-        title="Supervision"
+        title="Monitor Lead–Peer work"
         hint={readiness.ready ? "Off by default. Turning it on sends conversation content to Jev." : readiness.why}
       />
       {consentOpen ? (
@@ -399,9 +405,10 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
         <Text style={[styles.mutedSmall, { color: colors.statusDanger }]} accessibilityLiveRegion="polite">{switchError}</Text>
       ) : null}
 
-      <Text style={[styles.checkTitle, { color: TONE_COLOR(colors, status.tone) }]} accessibilityLiveRegion="polite">
-        {status.text}
-      </Text>
+      <View style={[styles.noticeBox, { borderColor: TONE_COLOR(colors, status.tone), backgroundColor: colors.surface2 }]} accessibilityLiveRegion="polite">
+        <Text style={[styles.eyebrow, { color: colors.foregroundMuted }]}>Current status</Text>
+        <Text style={[styles.checkTitle, { color: TONE_COLOR(colors, status.tone) }]}>{status.text}</Text>
+      </View>
 
       {data !== null && !supervision.fresh && supervision.readError === null ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Refreshing supervision settings…</Text> : null}
       {supervision.readError !== null ? (

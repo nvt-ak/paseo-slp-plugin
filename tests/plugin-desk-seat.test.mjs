@@ -249,13 +249,43 @@ test('mint: success puts the handle in env only after the row is committed (G1)'
   assert.equal(rows[0].agentId, null);
 });
 
-test('mint: non-git cwd → not-git diagnostic, no handle, no row', async t => {
+test('mint: non-git cwd creates a workspace-scoped seat and preserves the lifecycle join', async t => {
   const f = seatFixture(t);
   const plain = tmp(t, 'slp-seat-plain-');
+  execFileSync('git', ['init', '-q', join(plain, 'api')]);
+  execFileSync('git', ['init', '-q', join(plain, 'web')]);
   const out = await f.seat.deskMint(mintInput(plain));
+  assert.ok(out !== null, 'a real workspace directory does not need to be a Git checkout');
+  assert.deepEqual(f.warnings, []);
+  const workspaceRoot = realpathSync(plain);
+  const repoKey = repoKeyFor({ hostId: 'local-workspace', gitCommonDir: workspaceRoot });
+  const minted = f.store.read(repoKey);
+  assert.equal(minted.state, 'ok');
+  const row = minted.ledger.memberships.find(entry => entry.bindingHandleSha256 === sha256Hex(out.handle));
+  assert.equal(row.createCwd, workspaceRoot);
+  assert.equal(minted.ledger.repo.hostId, 'local-workspace');
+
+  await f.seat.deskBind(openInput(plain, { env: { SLP_DESK_HANDLE: out.handle } }));
+  await f.seat.deskRegister(createdEvent(plain));
+  const registered = f.store.read(repoKey).ledger.memberships.find(entry => entry.bindingHandleSha256 === sha256Hex(out.handle));
+  assert.equal(registered.agentId, 'agent-1');
+  assert.equal(registered.workspaceId, 'wks-1');
+  assert.ok(registered.registeredAt !== null);
+
+  await f.seat.deskRevoke(archivedEvent(plain));
+  const revoked = f.store.read(repoKey).ledger.memberships.find(entry => entry.bindingHandleSha256 === sha256Hex(out.handle));
+  assert.equal(revoked.state, 'revoked');
+  assert.equal(revoked.revokeReason, 'archived');
+});
+
+test('mint: an ambiguous Git probe failure does not widen into a workspace scope', async t => {
+  const f = seatFixture(t, { deps: { spawnGit: () => ({
+    pid: 1, output: [null, '', 'fatal: detected dubious ownership'], stdout: '', stderr: 'fatal: detected dubious ownership',
+    status: 128, signal: null, error: undefined,
+  }) } });
+  const out = await f.seat.deskMint(mintInput(f.repo));
   assert.equal(out, null);
-  assert.deepEqual(f.warnings, ['slp: desk mint skipped: not-git']);
-  assert.equal(f.store.read(repoKeyFor({ hostId: 'local', gitCommonDir: 'x' })).state, 'absent');
+  assert.deepEqual(f.warnings, ['slp: desk mint skipped: git-probe-failed']);
 });
 
 test('mint: env already carries the handle → env-collision, no mint', async t => {
@@ -505,7 +535,7 @@ test('register with no live row → ok, no event, no diagnostic (fail-open)', as
   assert.deepEqual(f.warnings, []);
 });
 
-test('revoke: archived revokes the live row with revokedAt = at; no row → silent; non-git cwd → diagnostic', async t => {
+test('revoke: archived revokes the live row with revokedAt = at; no row stays silent', async t => {
   const f = seatFixture(t);
   const { handle } = await f.seat.deskMint(mintInput(f.repo));
   await f.seat.deskBind(openInput(f.repo, { env: { SLP_DESK_HANDLE: handle } }));
@@ -521,7 +551,7 @@ test('revoke: archived revokes the live row with revokedAt = at; no row → sile
   assert.deepEqual(f.warnings, [], 'a second revoke of a revoked agent is a silent no-op');
   const plain = seatFixture(t);
   await plain.seat.deskRevoke(archivedEvent(tmp(t, 'slp-seat-plain2-')));
-  assert.deepEqual(plain.warnings, ['slp: desk revoke skipped: not-git']);
+  assert.deepEqual(plain.warnings, [], 'an empty workspace scope has no live row and needs no diagnostic');
 });
 
 // ---------------------------------------------------------------------------

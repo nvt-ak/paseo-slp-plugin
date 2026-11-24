@@ -85,15 +85,30 @@ routing uses description/hints. An option's ID remains unique, syntax-constraine
 and distinct from the decline sentinel; all former archetype IDs are editable
 v2 identities. Presets do not map to dispositions or grant permissions.
 
+The five parked starters ship with both a `description` (shown as **When to
+use**) and explicit `selectionHints`. The description states the intended work;
+the hints distinguish sufficient fit from reasons to prefer another configured
+option. They enter a draft only through the explicit **Use 5 default presets**
+action. Existing saved entries remain Human-authored and are never silently
+rewritten when package wording changes.
+
 ## Choice and pins
 
 Fresh provider observations include model descriptors and per-model thinking
-choices. Recognized pure effort IDs are minimal/low/medium/high/xhigh/max;
+choices. Recognized pure effort IDs are none/minimal/low/medium/high/xhigh/max;
 a host choice may also explicitly declare metadata.kind=effort. Unknown
 orchestration choices are not selected automatically, but can be Human-fixed
 when advertised. A model advertising no separate choices has a default-only
 candidate. Missing model metadata and empty allowed intersections exclude the
 entry, with no invented default.
+
+Known model descriptions and thinking-option labels/descriptions pass through
+to Lead/Jev. OmniRoute discovery uses `display_name` before legacy `name`,
+retains a non-empty `description`, and normalizes top-level or
+`capabilities.effort_tiers` into the plugin's `thinkingOptions`. Those model
+descriptors are projected into the managed provider entries used by the host snapshot.
+Absent provider metadata remains explicitly unavailable rather than being
+inferred from an alias or model-name suffix.
 
 The same choice set exposes the Human pool policy, shared selection guidance,
 model/effort labels and descriptions, preset hints, explicit rules and pairs
@@ -105,7 +120,14 @@ fixed tier or price ranking. Selection guidance is advisory, not a claim that
 any particular lower model can complete a task.
 The v2 Jev instructions interpret all eligible entries,
 including arbitrary custom entries, against the raw brief. Criteria keys identify
-pairs, not preset names. Private notes are excluded. Preflight exposes exclusions;
+pairs, not preset names. Each criterion repeats the host model label and available
+model/effort descriptions; an unavailable host description is marked as missing
+metadata, not negative capability evidence. Private notes are excluded. Missing
+metadata, uncertain ranking and ties do not justify the decline sentinel. Jev may
+decline only when every eligible pair is actually unable to deliver the requested
+outcome and verification, or conflicts with an explicit assignment constraint.
+When equally sufficient pairs remain, it chooses the lexicographically smallest
+option ID, then thinking option with runtime default before named values. Preflight exposes exclusions;
 it never calls Jev or admits an operation. The set is bounded to 64 pairs / 24 KiB;
 exceeding it reports an error and a narrowing action, never truncates silently.
 

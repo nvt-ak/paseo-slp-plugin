@@ -620,6 +620,16 @@ function makeExportVerifier(realpath: (path: string) => string): ExportVerifier 
   };
 }
 
+export function formationMembershipRepoKey(
+  callerRepo: { hostId: string },
+  gitCommonDir: string,
+): string {
+  return repoKeyFor({
+    hostId: callerRepo.hostId === "local-workspace" ? "local" : callerRepo.hostId,
+    gitCommonDir,
+  });
+}
+
 export function createDeskBridge(deps: DeskBridgeDeps) {
   const platform = deps.platform ?? process.platform;
   const uuid = deps.uuid ?? (() => randomUUID());
@@ -1348,15 +1358,15 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
         preflightPeer: plan.preflightPeer, selectPeer: plan.selectPeer,
         placement, placementCapability: plan.placementCapability,
         readMemberships: gitCommonDir => {
-          // One desk = one repository: a Supervisor-placed Lead in another
-          // repository registers in that repository's ledger, read-only here.
+          // An explicit Git target registers in that repository's ledger even
+          // when the caller desk is scoped to a non-Git aggregate workspace.
           const callerRepo = ctx.seatRead?.state === "ok" ? ctx.seatRead.ledger.repo : null;
           if (gitCommonDir === null || callerRepo === null || gitCommonDir === callerRepo.gitCommonDir) {
             const fresh = freshRow(ctx.bound);
             return "error" in fresh || fresh.read.state !== "ok" ? null : fresh.read.ledger.memberships;
           }
           if (store === null) return null;
-          const read = store.read(repoKeyFor({ hostId: callerRepo.hostId, gitCommonDir }));
+          const read = store.read(formationMembershipRepoKey(callerRepo, gitCommonDir));
           return read.state === "ok" ? read.ledger.memberships : null;
         },
         guard: async () => {

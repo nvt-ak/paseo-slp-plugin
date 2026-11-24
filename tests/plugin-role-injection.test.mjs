@@ -241,6 +241,26 @@ test('session_open overlays OmniRoute credentials only for OmniRoute providers',
   assert.equal(calls.length, 1);
 });
 
+test('session_open uses the persisted configured provider when Paseo opens an extends client as codex', t => {
+  const { injection, fixture } = makeInjection(t, {
+    deps: {
+      familySessionEnv: (family, daemonHome) => {
+        assert.equal(family, 'omniroute');
+        assert.equal(daemonHome, fixture.home);
+        return { OPENAI_BASE_URL: 'https://omniroute.ai/v1', OPENAI_API_KEY: 'secret-key' };
+      },
+    },
+  });
+  const out = injection.sessionOpen(
+    openReq('codex', { reason: 'resume' }),
+    'slp-omniroute-supervisor',
+  );
+  assert.equal(out.provider, 'codex', 'session hooks cannot rewrite the host client provider');
+  assert.equal(out.env.OPENAI_BASE_URL, 'https://omniroute.ai/v1');
+  assert.equal(out.env.OPENAI_API_KEY, 'secret-key');
+  assert.ok(out.env.SLP_SESSION_OPEN_GRANT);
+});
+
 test('session_open fails closed when OmniRoute has no active binding or credential env', t => {
   const noBinding = makeInjection(t, {
     binding: null,

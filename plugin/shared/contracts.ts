@@ -540,6 +540,13 @@ const omniRouteBaseUrl = z.string().min(1).max(512).refine(value => {
 export const OmniRouteModel = z.object({
   id: z.string().trim().min(1).max(512),
   label: z.string().trim().min(1).max(512),
+  description: z.string().trim().min(1).max(4000).optional(),
+  thinkingOptions: z.array(z.object({
+    id: z.string().trim().min(1).max(512),
+    label: z.string().trim().min(1).max(512),
+    description: z.string().trim().min(1).max(4000).optional(),
+    isDefault: z.boolean().optional(),
+  }).strict()).max(64).optional(),
 }).strict();
 export const OmniRouteConfig = z.object({
   schemaVersion: z.literal(1),
@@ -626,6 +633,7 @@ export const CatalogSelectOption = z.object({
  *  model declares and its declared default option id. Providers that bake
  *  thinking into model ids declare an empty/absent list. */
 export const CatalogModel = CatalogOption.extend({
+  description: z.string().optional(),
   thinkingOptions: z.array(CatalogSelectOption).optional(),
   defaultThinkingOptionId: z.string().min(1).optional(),
 });

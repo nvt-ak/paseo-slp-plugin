@@ -212,7 +212,30 @@ export default function contribute(server: Parameters<PluginServerContribution>[
     familySessionEnv: (family, daemonHome) => family === "omniroute" ? omniRoute.sessionEnv(daemonHome) : undefined,
   });
   const offAgentCreate = server.before("agent.create", injection.agentCreate);
-  const offSessionOpen = server.before("agent.session_open", injection.sessionOpen);
+  const offSessionOpen = server.before("agent.session_open", async (input, ctx) => {
+    // Paseo opens configured providers through their base client. For an
+    // `extends: codex` alias the hook therefore sees `request.provider ===
+    // "codex"`, not the persisted `slp-omniroute-<role>` identity. Recover
+    // that immutable agent identity before deciding whether the managed
+    // launch needs a grant and launch-only OmniRoute credentials. The hook
+    // still returns the original request.provider because session-open hooks
+    // may only alter env/tools/MCP state.
+    let configuredProvider = input.request.provider;
+    if (!OWNED_PROVIDER_ID_RE.test(configuredProvider)) {
+      try {
+        const observed = await ctx.paseo.agents.ref(input.request.agentId).refresh();
+        const persistedProvider = observed?.agent.provider;
+        if (typeof persistedProvider === "string" && OWNED_PROVIDER_ID_RE.test(persistedProvider)) {
+          configuredProvider = persistedProvider;
+        }
+      } catch {
+        // A foreign/base provider remains pass-through when its saved agent
+        // identity cannot be observed. Managed providers fail closed in the
+        // launcher because their persisted grant sentinel remains empty.
+      }
+    }
+    return injection.sessionOpen(input, configuredProvider);
+  });
   // P2-c registration confirm + revoke — separate handlers on the same
   // events the shadow observer uses; the observer's registrations are
   // untouched. Both fail-open, never reject.

@@ -27,7 +27,7 @@ export interface ProviderCatalogApi {
     refresh?(options?: { cwd?: string; providers?: string[] }): Promise<unknown>;
     listModels(provider: string, options?: { cwd?: string }): Promise<{
       models?: {
-        id: string; label?: string;
+        id: string; label?: string; description?: string;
         thinkingOptions?: {
           id: string; label: string; description?: string;
           isDefault?: boolean; metadata?: Record<string, unknown>;
@@ -158,6 +158,7 @@ async function loadHostCatalog(input: CatalogRequest, paseo: ProviderCatalogApi)
       models: (modelsPayload?.models ?? []).map(m => ({
         id: m.id,
         label: m.label ?? m.id,
+        ...(m.description ? { description: m.description } : {}),
         ...(m.thinkingOptions ? { thinkingOptions: m.thinkingOptions } : {}),
         ...(m.defaultThinkingOptionId ? { defaultThinkingOptionId: m.defaultThinkingOptionId } : {}),
       })),

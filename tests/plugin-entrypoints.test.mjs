@@ -296,6 +296,20 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
   for (const { handler } of beforeHooks) {
     assert.equal(typeof handler, 'function');
   }
+  const sessionOpen = beforeHooks.filter(h => h.name === 'agent.session_open')[0].handler;
+  const refreshed = [];
+  await assert.rejects(
+    () => sessionOpen({ request: {
+      agentId: 'managed-1', workspaceId: null, provider: 'codex', cwd: home,
+      reason: 'resume', purpose: 'interactive', env: {}, title: null, labels: {}, tools: [], mcpServers: {},
+    } }, { paseo: { agents: { ref(id) {
+      refreshed.push(id);
+      return { refresh: async () => ({ agent: { provider: 'slp-omniroute-supervisor' } }) };
+    } } } }),
+    /SLP session cannot open for provider slp-omniroute-supervisor: no active binding/,
+    'the base Codex session is classified through its persisted configured provider',
+  );
+  assert.deepEqual(refreshed, ['managed-1']);
   // Shadow-observer lifecycle hooks (Phase B) plus the P2-c desk
   // registration/revoke handlers — the desk handlers register separately on
   // the same two events, so those names appear twice.
@@ -391,17 +405,16 @@ test('turn_started stashes the SDK for Desk without the optional observer and cl
     'only desk lifecycle registers without a verified served home; communication supervision stays inert',
   );
   // (c) provenance: driving each handler with an slp-* payload over a
-  // non-git cwd yields exactly the desk diagnostic warn and never throws —
-  // the desk handlers are fail-open. An observer handler driven the same
-  // way would throw on the missing hook context, so a mutant that swaps
-  // the pairs fails here. The non-git cwd keeps the drive off the real
-  // daemon home (the resolver fails before any store access).
+  // non-Git cwd exercises the workspace-scoped Desk lifecycle and never
+  // warns or throws. An observer handler driven the same way would throw on
+  // the missing hook context, so a mutant that swaps the pairs fails here.
+  // HOME points at the hermetic fixture above, so workspace ledger access
+  // cannot touch the ambient daemon home.
   const plainDir = mkdtempSync(join(tmpdir(), 'paseo-entry-plain-'));
   t.after(() => rmSync(plainDir, { recursive: true, force: true }));
   const slpEvent = {
     agent: { id: 'agent-1', workspaceId: null, parentAgentId: null, provider: 'slp-codex-peer', cwd: plainDir, title: null },
   };
-  const expectedOp = { 'agent.created': 'register', 'agent.archived': 'revoke' };
   for (const { name, handler } of registrations) {
     assert.equal(typeof handler, 'function');
     if (name === 'agent.turn_started') continue;
@@ -411,8 +424,9 @@ test('turn_started stashes the SDK for Desk without the optional observer and cl
       assert.equal(warnings.length, before, 'unbound task observation stays inert');
       continue;
     }
+    const beforeWorkspace = warnings.length;
     await handler(slpEvent, {});
-    assert.deepEqual(warnings.at(-1), `slp: desk ${expectedOp[name]} skipped: not-git`, `${name} handler is the desk ${expectedOp[name]}`);
+    assert.equal(warnings.length, beforeWorkspace, `${name} accepts a non-Git workspace scope`);
     const beforeSilent = warnings.length;
     await handler({ agent: { ...slpEvent.agent, provider: 'custom-tool' } }, {});
     assert.equal(warnings.length, beforeSilent, 'a non-slp provider is a silent no-op');
@@ -431,13 +445,13 @@ test('turn_started stashes the SDK for Desk without the optional observer and cl
   const refreshed = await deskProbe.deps.paseoRef.current.agents.ref(identity.id).refresh();
   assert.strictEqual(refreshed.agent, identity, 'the captured Desk identity context can refresh its live agent');
   // L1(3) — the FULL console.warn stream from the spy install (before
-  // contribute()) through the whole drive is exactly the two desk
-  // diagnostics: no filter, no narrower window — any extra warning
+  // contribute()) through the whole drive stays empty: the non-Git
+  // directory is now an admitted workspace scope, and any warning
   // (prefixed or not) fails the oracle.
   assert.deepEqual(
     warnings,
-    ['slp: desk register skipped: not-git', 'slp: desk revoke skipped: not-git'],
-    'every console.warn from construction through the drive is exactly the two desk diagnostics',
+    [],
+    'workspace-scoped lifecycle registration emits no diagnostic warning',
   );
   cleanup();
   assert.equal(unregistered.filter(name => name === 'agent.turn_started').length, 1, 'cleanup unregisters the independent SDK stash hook');

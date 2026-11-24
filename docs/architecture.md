@@ -56,7 +56,7 @@ Five ideas carry the design:
    workspace protocol → assignment. Precedence is one-way: a lower layer
    narrows but never widens a higher layer.
 5. **Paseo owns agents and lifecycle.** The plugin adds policy bytes,
-   managed configuration and one repository work ledger. The Lead invokes
+   managed configuration and a repository- or workspace-scoped work ledger. The Lead invokes
    bounded dispatch/integration phases; no independent scheduler owns agents.
 
 ## Native work execution
@@ -193,6 +193,12 @@ Six rules fall out of the role model and shape everything below:
   scope; same-team seats share the assignment workspace by default, and
   separate worktrees are an option for concurrent writers — declared
   with a reason, not used silently.
+- **Workspace coordination is not Git identity.** A managed seat rooted in
+  a real non-Git directory receives a workspace-scoped Desk membership so
+  routing and assignment coordination remain available for multi-repository
+  workspaces. Repository effects still resolve and pin their own Git common
+  directory; the workspace scope does not turn its root into a repository or
+  widen authority into nested checkouts.
 - **Providers are discovered, not assumed.** Role policy never
   hard-codes a model ID. The protocol carries selection principles; the
   routing catalog and saved profiles carry concrete picks; the Lead

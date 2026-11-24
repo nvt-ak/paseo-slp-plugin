@@ -32,6 +32,7 @@ import {
   type ManagerDeps,
   type OperationViewValue,
   type PlanValue,
+  type ProjectionValue,
   type ReceiptValue,
   type ReconcileRequest,
   type StartResult,
@@ -43,6 +44,7 @@ import { createJournal, emptyReceipt, findOperation, pendingOperation } from "./
 import { receiptMatchesTarget, resolveDaemonHome } from "./daemon-home.ts";
 import { PEER_POOL_FILE, readLanguage, readPeerPoolFile, readRoleRouting } from "./state-store.ts";
 import { auditDeskTransportReadiness } from "./desk-readiness.ts";
+import { configuredOmniRouteBaseUrl, configuredOmniRouteModels } from "./omniroute.ts";
 import { OWNED_PROVIDER_ID_RE } from "../shared/runtime/families.ts";
 import {
   FAMILIES,
@@ -53,6 +55,7 @@ import {
   extractProjection,
   projectionProviderIds,
   profilesArray,
+  profileCompatibilityValue,
   readRawConfig,
   sha256Hex,
   snapshotFrom,
@@ -1026,6 +1029,8 @@ export function createManager(deps: ManagerDeps): Manager {
         // the v1 all-family generation.
         roleRouting: readRoleRouting(ctx.stableRoot),
         peerPool: peerPoolView.pool,
+        omniRouteBaseUrl: configuredOmniRouteBaseUrl(ctx.stableRoot),
+        omniRouteModels: configuredOmniRouteModels(ctx.stableRoot),
         now: now(),
       });
       transition(ctx, r => {
@@ -1067,9 +1072,8 @@ export function createManager(deps: ManagerDeps): Manager {
       await deps.launchers.verify(
         join(ctx.stableRoot, "launchers", launchSet.launchSetSha256),
       );
-      const verifiedSha = canonicalSha256(
-        extractProjection(readRawConfig(ctx.configPath).json, "OWNERSHIP_DRIFT"),
-      );
+      const verifiedOwned = extractProjection(readRawConfig(ctx.configPath).json, "OWNERSHIP_DRIFT");
+      const verifiedSha = canonicalSha256(verifiedOwned);
       transition(ctx, r => {
         const op = findOperation(r, opId);
         if (!op) throw new Error("operation vanished");
@@ -1087,8 +1091,16 @@ export function createManager(deps: ManagerDeps): Manager {
       const committed = transition(ctx, r => {
         const op = findOperation(r, opId);
         if (!op) throw new Error("operation vanished");
+        const nextBindingBase = plan.nextBinding!;
         const nextBinding: BindingValue = {
-          ...plan.nextBinding!,
+          ...nextBindingBase,
+          owned: verifiedOwned,
+          bindingSha256: canonicalSha256({
+            candidateSha256: nextBindingBase.candidateSha256,
+            payloadSha256: nextBindingBase.payloadSha256,
+            launchSetSha256: nextBindingBase.launchSetSha256,
+            owned: verifiedOwned,
+          }),
           activatedAt:
             identicalNoOp && binding ? binding.activatedAt : (plan.nextBinding!.activatedAt),
           verifiedAt: now(),
@@ -2153,20 +2165,40 @@ export function createManager(deps: ManagerDeps): Manager {
       }
 
       const finalizeIntended = () => {
+        let observedOwned: ProjectionValue | null = null;
+        let postSha: string | null = null;
+        if (rootKind === "activate") {
+          const intended = plan.nextBinding!;
+          observedOwned = extractProjection(
+            readRawConfig(ctx.configPath).json,
+            "OWNERSHIP_DRIFT",
+            projectionProviderIds(intended.owned),
+          );
+          postSha = canonicalSha256(observedOwned);
+        }
         transition(ctx, r => {
           const recovery = findOperation(r, opId);
           if (rootKind === "activate") {
             const intended = plan.nextBinding!;
-            const postSha = canonicalSha256(
-              extractProjection(readRawConfig(ctx.configPath).json, "OWNERSHIP_DRIFT", projectionProviderIds(intended.owned)),
-            );
+            if (!observedOwned || !postSha) throw new Error("recovery endpoint projection vanished");
             // Recovery reinstates an already-pinned legacy artifact, rather
             // than rewriting its evidence as a newly verified current one.
             if (projectionProviderIds(intended.owned).length !== OWNED_PROVIDER_IDS.length) {
               if (postSha !== intended.postPatchPersistedShapeSha256) throw new OperationConflict("OWNERSHIP_DRIFT", "historical recovery endpoint does not match its recorded projection digest");
               r.binding = intended;
             } else {
-              r.binding = { ...intended, verifiedAt: now(), postPatchPersistedShapeSha256: postSha };
+              r.binding = {
+                ...intended,
+                owned: observedOwned,
+                bindingSha256: canonicalSha256({
+                  candidateSha256: intended.candidateSha256,
+                  payloadSha256: intended.payloadSha256,
+                  launchSetSha256: intended.launchSetSha256,
+                  owned: observedOwned,
+                }),
+                verifiedAt: now(),
+                postPatchPersistedShapeSha256: postSha,
+              };
             }
             r.state = "ACTIVE";
           } else {
@@ -2560,14 +2592,18 @@ export function createManager(deps: ManagerDeps): Manager {
             (entry): entry is Record<string, unknown> =>
               isRecord(entry) && typeof entry.id === "string" && OWNED_PROFILE_IDS.includes(entry.id),
           )
-          .map(entry => ({
-            id: entry.id as string,
-            provider: typeof entry.provider === "string" ? entry.provider : null,
-            model: typeof entry.model === "string" ? entry.model : null,
-            modeId: typeof entry.modeId === "string" ? entry.modeId : null,
-            thinkingOptionId: typeof entry.thinkingOptionId === "string" ? entry.thinkingOptionId : null,
-            featureValues: isRecord(entry.featureValues) ? entry.featureValues : null,
-          }));
+          .map(entry => {
+            const normalized = profileCompatibilityValue(entry);
+            const profile = isRecord(normalized) ? normalized : entry;
+            return {
+              id: profile.id as string,
+              provider: typeof profile.provider === "string" ? profile.provider : null,
+              model: typeof profile.model === "string" ? profile.model : null,
+              modeId: typeof profile.modeId === "string" ? profile.modeId : null,
+              thinkingOptionId: typeof profile.thinkingOptionId === "string" ? profile.thinkingOptionId : null,
+              featureValues: isRecord(profile.featureValues) ? profile.featureValues : null,
+            };
+          });
       } catch (error) {
         conflicts.push(toConflict(error));
       }

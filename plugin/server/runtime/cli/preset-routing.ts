@@ -89,8 +89,13 @@ export function boundedPresetChoices(set: ReturnType<typeof presetChoiceSet>) {
 export async function decidePresetRoute(catalog: ResolvedCatalog, request: { role: string; brief: string; providers?: Provider[]; routingContext?: unknown; paseoHome: string }, options: JevOptions = {}) {
   const set = boundedPresetChoices(presetChoiceSet(catalog, request.role, request.providers, request.routingContext));
   const { provider, key, armed } = resolveJev(request.paseoHome, 'routing', { allowShadow: true });
-  const criteria = Object.fromEntries(set.choices.map(c => [c.candidateId, `${c.displayName}: ${c.description}; ${c.provider}/${c.model}; effort ${c.effortLabel ?? 'runtime default'}${c.effortDescription ? `: ${c.effortDescription}` : ''}; ${c.selectionHints}`]));
-  criteria['no-suitable-option'] = 'None of the configured preset + effort pairs meets the task; decline rather than guess.';
+  const criteria = Object.fromEntries(set.choices.map(c => [c.candidateId,
+    `${c.displayName}: ${c.description}; model ${c.modelLabel} [${c.provider}/${c.model}]${c.modelDescription
+      ? `: ${c.modelDescription}`
+      : ' (host description unavailable; missing metadata is not evidence of unsuitability)'}; effort ${c.effortLabel ?? 'runtime default'}${c.effortDescription
+      ? `: ${c.effortDescription}`
+      : ''}; preset hints: ${c.selectionHints || 'none'}`]));
+  criteria['no-suitable-option'] = 'Choose only when every eligible preset + effort pair is actually unable to deliver the task outcome and verification, or conflicts with an explicit assignment constraint. Missing metadata, uncertain ranking and ties are not sufficient reasons.';
   const questions: Record<string, JevQuestion> = { route_option: { type: 'choice',
     instructions: `Choose one configured preset + effort pair for the task brief. ${set.selectionGuidance} Read all Human descriptions and hints, including custom presets. Eligibility and explicit runtime rules are precomputed and cannot be overridden by prose. Disposition and template origin are not routing classes.`, criteria } };
   const { receipt, answers } = await askJev({ provider, key, state: { task: request.brief, role: request.role,

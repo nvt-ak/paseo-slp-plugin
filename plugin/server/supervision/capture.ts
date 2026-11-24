@@ -38,7 +38,7 @@ export type TurnEnded = PluginLifecycleEvents["agent.turn_ended"];
 export type TurnStarted = PluginLifecycleEvents["agent.turn_started"];
 
 /** Parser generation recorded with every assessment (ring metadata). */
-export const CAPTURE_VERSION = "slp-capture-8";
+export const CAPTURE_VERSION = "slp-capture-9";
 
 // Bounded reason vocabulary (wire-visible in the observations list — reason
 // codes only, never message text). Codes no longer produced stay listed so
@@ -806,6 +806,35 @@ export function handbackAnchorIndex(
         isFinishAnchor(`${SYSTEM_PREFIX}${anchor.text}${SYSTEM_SUFFIX}`, peerId, handbackText)
       : isFinishAnchor(anchor.text, peerId, handbackText));
     if (matched && (first < 0 || anchor.index < first)) first = anchor.index;
+  }
+  return first;
+}
+
+/** A verified report-route message can prove that a steered Lead slice is
+ *  post-handback even when the Lead lifecycle turn started earlier. The
+ *  sender must be the current route Supervisor and the delivered body must
+ *  name this exact case fingerprint. Since the fingerprint is derived from
+ *  the observed Peer handback, that case-specific message cannot predate the
+ *  handback. Arbitrary Supervisor messages and text-only user messages do not
+ *  qualify. */
+export function reportRouteCaseAnchorIndex(
+  anchors: readonly MessageAnchor[],
+  supervisorId: string | null,
+  caseId: string,
+): number {
+  if (supervisorId === null || caseId.length === 0) return -1;
+  let first = -1;
+  for (const anchor of anchors) {
+    const notification = anchor.notification;
+    if (notification?.event !== "message" || notification.senderId !== supervisorId) continue;
+    const at = anchor.text.indexOf(caseId);
+    if (at < 0) continue;
+    const before = at === 0 ? "" : anchor.text[at - 1] ?? "";
+    const after = anchor.text[at + caseId.length] ?? "";
+    if ((before === "" || !/[0-9a-f]/i.test(before)) && (after === "" || !/[0-9a-f]/i.test(after)) &&
+        (first < 0 || anchor.index < first)) {
+      first = anchor.index;
+    }
   }
   return first;
 }

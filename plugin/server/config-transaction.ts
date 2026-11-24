@@ -33,6 +33,7 @@ import {
   type FamilyName,
   type LaunchSet,
   type OperationKindValue,
+  type OmniRouteConfigValue,
   type OwnedProviderValue,
   type PeerPoolValue,
   type PlanValue,
@@ -68,6 +69,8 @@ import {
   mcpFlagPresence,
   profilesArray,
   profilesHashOf,
+  profileArraysEquivalent,
+  profileValuesEquivalent,
   providerWrittenFieldsEqual,
   providersRecord,
   snapshotFrom,
@@ -493,6 +496,7 @@ export function assertPersistedCompatible(rawJson: unknown): void {
  *  launcher transport. The set is the registry's `transport === "hook"`
  *  entries — no second literal list. */
 const HOOK_GATE_FAMILIES: ReadonlySet<FamilyName> = new Set(HOOK_FAMILY_IDS);
+const OMNIROUTE_SESSION_KEY_SENTINEL = "SLP_SESSION_OPEN_REQUIRED";
 
 function desiredProviderEnv(
   family: FamilyName,
@@ -534,6 +538,8 @@ export function desiredProviderEntries(
   daemonHome: string,
   routing: RoleRoutingValue | null = null,
   peerPool: PeerPoolValue | null = null,
+  omniRouteBaseUrl: string | null = null,
+  omniRouteModels: OmniRouteConfigValue["models"] = [],
 ): Record<string, OwnedProviderValue> {
   const combos: { family: FamilyName; role: "supervisor" | "lead" | "peer" }[] = [];
   if (routing === null) {
@@ -573,12 +579,39 @@ export function desiredProviderEntries(
             && option.model.length > 0)
           .map(option => option.model))]
       : [];
+    const omniRouteModel = (model: string) => family === "omniroute"
+      ? omniRouteModels.find(candidate => candidate.id === model)
+      : undefined;
+    const providerModel = (model: string, isDefault: boolean) => {
+      const declared = omniRouteModel(model);
+      return { id: model, label: declared?.label ?? model,
+        ...(declared?.description ? { description: declared.description } : {}),
+        ...(declared?.thinkingOptions?.length ? { thinkingOptions: declared.thinkingOptions } : {}),
+        ...(isDefault ? { isDefault: true } : {}) };
+    };
     const models = selectedModel !== undefined
-      ? [{ id: selectedModel, label: selectedModel, isDefault: true }]
+      ? [providerModel(selectedModel, true)]
       : peerModelIds.length > 0
-        ? peerModelIds.map((model, index) => ({ id: model, label: model, ...(index === 0 ? { isDefault: true } : {}) }))
+        ? peerModelIds.map((model, index) => providerModel(model, index === 0))
         : undefined;
     if (HOOK_GATE_FAMILIES.has(family)) {
+      const launchEnv = {
+        ...desiredProviderEnv(family, {
+          runtimePath,
+          nodePath: resolution.node.path,
+          binaryPath,
+          daemonHome,
+        }),
+        SLP_FAMILY_BIN: binaryPath ?? "",
+        // Paseo builds the Codex model_provider before agent.session_open.
+        // Publish the non-secret endpoint plus a non-secret value sentinel
+        // so it declares OPENAI_API_KEY as env-backed; session_open replaces
+        // the sentinel with the private key for the actual launch.
+        ...(family === "omniroute" && omniRouteBaseUrl !== null ? {
+          OPENAI_BASE_URL: omniRouteBaseUrl,
+          OPENAI_API_KEY: OMNIROUTE_SESSION_KEY_SENTINEL,
+        } : {}),
+      };
       // Native role identity (registered or extends alias), argv[0] is the launch
       // set's gate launcher (frozen binary + gate exec, env-free-probe
       // safe). env carries the same managed backstop the wrapper path
@@ -595,15 +628,7 @@ export function desiredProviderEntries(
         // until the next activation rewrites them; no migration.
         label: `SLP ${FAMILY_LABEL[family]} ${ROLE_DISPLAY[role]}`,
         command: [launcherPathFor(launchSet, id)],
-        env: {
-          ...desiredProviderEnv(family, {
-            runtimePath,
-            nodePath: resolution.node.path,
-            binaryPath,
-            daemonHome,
-          }),
-          SLP_FAMILY_BIN: binaryPath ?? "",
-        },
+        env: launchEnv,
         enabled: binary.available,
         ...(models ? { models } : {}),
         ...(paseoTools ? { paseoTools } : {}),
@@ -706,6 +731,7 @@ export function applyProfilePrefs(
   for (const key of ["model", "modeId", "thinkingOptionId", "featureValues"] as const) {
     const value = prefs[key];
     if (value === undefined) continue;
+    if (key === "featureValues") delete next.options;
     if (value === null) delete next[key];
     else next[key] = value;
   }
@@ -725,7 +751,10 @@ function applyRoleRouting(
   const next: Record<string, unknown> = { ...live, provider: ownedProviderId(choice.family, role) };
   if (choice.family === "antigravity" && choice.thinkingOptionId === undefined) delete next.thinkingOptionId;
   for (const key of ["model", "modeId", "thinkingOptionId", "featureValues"] as const) {
-    if (choice[key] !== undefined) next[key] = choice[key];
+    if (choice[key] !== undefined) {
+      if (key === "featureValues") delete next.options;
+      next[key] = choice[key];
+    }
   }
   return next as ProfileValue;
 }
@@ -799,6 +828,31 @@ interface EndpointMatch {
   problems: string[];
 }
 
+/** Match the endpoint's historical exact profile-array hash after proving
+ * any host-rewritten profiles are logically identical. Owned slots are
+ * projected back to the exact endpoint bytes before hashing; for the live
+ * view, unrelated slots are first projected to their exact raw bytes. */
+function profileArrayMatchesEndpoint(
+  observed: { present: boolean; value: unknown[] },
+  owned: ProjectionValue,
+  expectedSha256: string,
+  rawReference?: { present: boolean; value: unknown[] },
+): boolean {
+  let projected = [...observed.value];
+  if (rawReference) {
+    if (!profileArraysEquivalent(projected, rawReference.value)) return false;
+    projected = [...rawReference.value];
+  }
+  for (const slot of owned.profiles) {
+    if (slot.index >= projected.length || !profileValuesEquivalent(projected[slot.index], slot.value)) {
+      return false;
+    }
+    projected[slot.index] = slot.value;
+  }
+  if (profilesHashOf(observed.present, projected) === expectedSha256) return true;
+  return projected.length === 0 && profilesHashOf(!observed.present, projected) === expectedSha256;
+}
+
 /** Does raw JSON equal an endpoint projection + profile-array + unrelated hash? */
 function diskMatchesEndpoint(
   rawJson: unknown,
@@ -838,7 +892,7 @@ function diskMatchesEndpoint(
     for (let i = 0; i < owned.profiles.length; i += 1) {
       if (
         observed.profiles[i].index !== owned.profiles[i].index ||
-        !canonicalEqual(observed.profiles[i].value, owned.profiles[i].value)
+        !profileValuesEquivalent(observed.profiles[i].value, owned.profiles[i].value)
       ) {
         problems.push(`daemon.agentProfiles[${observed.profiles[i].index}]`);
       }
@@ -857,10 +911,11 @@ function diskMatchesEndpoint(
   // compared semantically here — an empty array satisfies either recorded
   // presence value (§8.3). A non-empty array forces present anyway.
   const wholeProfiles = profilesArray(rawJson);
-  const wholeProfilesMatch =
-    profilesHashOf(wholeProfiles.present, wholeProfiles.value) === allProfilesSha256 ||
-    (wholeProfiles.value.length === 0 &&
-      profilesHashOf(!wholeProfiles.present, wholeProfiles.value) === allProfilesSha256);
+  const wholeProfilesMatch = profileArrayMatchesEndpoint(
+    wholeProfiles,
+    owned,
+    allProfilesSha256,
+  );
   if (!wholeProfilesMatch) {
     problems.push("daemon.agentProfiles (whole array)");
   }
@@ -880,6 +935,7 @@ function liveMatchesEndpoint(
   owned: ProjectionValue,
   allProfilesSha256: string,
   expectedEnabled: boolean,
+  rawProfiles: { present: boolean; value: unknown[] },
 ): EndpointMatch {
   const problems: string[] = [];
   if (effective.enabled !== expectedEnabled) {
@@ -897,10 +953,12 @@ function liveMatchesEndpoint(
     }
   }
   const liveProfiles = effective.agentProfiles;
-  const liveProfilesMatch =
-    profilesHashOf(liveProfiles.present, liveProfiles.value) === allProfilesSha256 ||
-    (liveProfiles.value.length === 0 &&
-      profilesHashOf(!liveProfiles.present, liveProfiles.value) === allProfilesSha256);
+  const liveProfilesMatch = profileArrayMatchesEndpoint(
+    liveProfiles,
+    owned,
+    allProfilesSha256,
+    rawProfiles,
+  );
   if (!liveProfilesMatch) {
     problems.push("live agentProfiles");
   }
@@ -936,13 +994,14 @@ export function classifyState(
   plan: PlanValue,
 ): Classification {
   const effective = effectiveView(effectiveConfig);
+  const rawProfiles = profilesArray(rawJson);
   const diskBefore = diskMatchesEndpoint(rawJson, plan.before.owned, plan.before.allProfilesSha256, plan.before.unrelatedPersistedSha256);
   const diskAfter = diskMatchesEndpoint(rawJson, plan.afterOwned, plan.afterAllProfilesSha256, plan.before.unrelatedPersistedSha256);
   const liveBefore = liveMatchesEndpoint(
-    effective, plan.before.owned, plan.before.allProfilesSha256, plan.before.effectiveEnabled,
+    effective, plan.before.owned, plan.before.allProfilesSha256, plan.before.effectiveEnabled, rawProfiles,
   );
   const liveAfter = liveMatchesEndpoint(
-    effective, plan.afterOwned, plan.afterAllProfilesSha256, plan.before.effectiveEnabled,
+    effective, plan.afterOwned, plan.afterAllProfilesSha256, plan.before.effectiveEnabled, rawProfiles,
   );
   if (diskBefore.match && liveBefore.match && diskAfter.match && liveAfter.match) {
     return { class: "after", problems: [], endpointsEqual: true };
@@ -1071,6 +1130,12 @@ export interface ActivationPlanArgs {
   /** Current validated user-scope Peer Pool. Ready enabled Peer choices are
    *  projected into each family's managed Peer provider model catalog. */
   peerPool: PeerPoolValue | null;
+  /** Non-secret Custom endpoint required while Paseo constructs its derived
+   * Codex client. The bearer key is never part of this transaction. */
+  omniRouteBaseUrl?: string | null;
+  /** Cached non-secret OmniRoute model capabilities projected into managed
+   * provider snapshots. Unknown models retain their id-only descriptor. */
+  omniRouteModels?: OmniRouteConfigValue["models"];
   /** Candidate identity: freshly materialized result or reused binding assets. */
   candidateSha256: string;
   payloadSha256: string;
@@ -1118,6 +1183,16 @@ function exactDesiredModelsAdoption(
   const { models: _recordedModels, ...recordedRest } = recorded;
   const { models: _rawModels, ...rawRest } = raw;
   return canonicalEqual(recordedRest, rawRest) && canonicalEqual(raw, desired);
+}
+
+/** `enabled:false` is an administrator preference on an otherwise unchanged
+ *  provider. Preserve it when the provider remains generated; an unavailable
+ *  provider is already false, and this rule never turns one on. */
+function administratorDisabledProvider(recorded: unknown, raw: unknown): boolean {
+  if (!isRecord(recorded) || !isRecord(raw) || raw.enabled !== false) return false;
+  const { enabled: _recordedEnabled, ...recordedRest } = recorded;
+  const { enabled: _rawEnabled, ...rawRest } = raw;
+  return canonicalEqual(recordedRest, rawRest);
 }
 
 function selectProfileFamily(
@@ -1225,6 +1300,8 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
     args.daemonHome,
     effectiveRouting,
     args.peerPool,
+    args.omniRouteBaseUrl ?? null,
+    args.omniRouteModels ?? [],
   );
   const rawProviders = providersRecord(raw.json);
   const rawProfiles = profilesArray(raw.json);
@@ -1253,10 +1330,17 @@ export function planActivation(args: ActivationPlanArgs): PlanResult {
           { path: `agents.providers.${id}` },
         );
       }
+      const preserveAdministratorDisable = expected.present
+        && present
+        && administratorDisabledProvider(expected.value, rawProviders[id]);
+      if (preserveAdministratorDisable && desiredProviders[id] !== undefined) {
+        desiredProviders[id] = { ...desiredProviders[id], enabled: false };
+      }
       if (
         expected.present
         && present
         && !canonicalEqual(expected.value, rawProviders[id])
+        && !preserveAdministratorDisable
         && !exactDesiredModelsAdoption(expected.value, rawProviders[id], desiredProviders[id])
       ) {
         throw new OperationConflict(

@@ -33,7 +33,7 @@ import {
 } from '../plugin/server/config-transaction.ts';
 import { OperationConflict, OwnedProvider, PEER_PASEO_TOOLS_POLICY } from '../plugin/shared/contracts.ts';
 import { FAMILY_IDS, FAMILY_LABEL } from '../plugin/shared/runtime/families.ts';
-import { providerWrittenFieldsEqual } from '../plugin/server/config-view.ts';
+import { assertRawLiveAgreement, profileCompatibilityValue, providerWrittenFieldsEqual } from '../plugin/server/config-view.ts';
 import { peerPaseoToolsPolicy } from '../plugin/server/runtime/cli/profiles.ts';
 import {
   MiniStore,
@@ -76,6 +76,21 @@ test('explicit Antigravity family preference clears inherited effort but preserv
   assert.equal(applyProfilePrefs(live, { family: 'codex' }, 'supervisor').thinkingOptionId, 'high');
   assert.equal(applyProfilePrefs(live, { family: 'antigravity', thinkingOptionId: 'explicit-unsupported' }, 'supervisor').thinkingOptionId,
     'explicit-unsupported', 'explicit settings remain subject to adapter validation');
+});
+
+test('profile feature edits replace Paseo 0.17 persisted options compatibility values', () => {
+  const live = {
+    id: 'slp-supervisor',
+    name: 'SLP Supervisor',
+    provider: 'slp-codex-supervisor',
+    options: { service_tier: 'default' },
+  };
+  const changed = applyProfilePrefs(live, { featureValues: { service_tier: 'fast' } }, 'supervisor');
+  assert.deepEqual(changed.featureValues, { service_tier: 'fast' });
+  assert.equal(Object.hasOwn(changed, 'options'), false);
+  const cleared = applyProfilePrefs(live, { featureValues: null }, 'supervisor');
+  assert.equal(Object.hasOwn(cleared, 'featureValues'), false);
+  assert.equal(Object.hasOwn(cleared, 'options'), false);
 });
 
 test('0.14 host config keeps speech credentials, registries and idle cleanup through activation', async t => {
@@ -210,13 +225,29 @@ test('selected Supervisor and Lead models are published as fixed provider catalo
     lead: { family: 'omniroute', model: 'room-lead' },
   };
 
-  const entries = desiredProviderEntries(launchSet, resolution, '/slp/runtime', '/paseo', routing);
+  const entries = desiredProviderEntries(
+    launchSet,
+    resolution,
+    '/slp/runtime',
+    '/paseo',
+    routing,
+    null,
+    'https://omniroute.example/v1',
+    [
+      { id: 'room-supervisor', label: 'Supervisor room', description: 'Planning and coordination capability' },
+      { id: 'room-lead', label: 'Lead room', description: 'Implementation leadership capability',
+        thinkingOptions: [{ id: 'high', label: 'High', description: 'Deeper reasoning', isDefault: true }] },
+    ],
+  );
   assert.deepEqual(entries['slp-omniroute-supervisor'].models, [
-    { id: 'room-supervisor', label: 'room-supervisor', isDefault: true },
+    { id: 'room-supervisor', label: 'Supervisor room', description: 'Planning and coordination capability', isDefault: true },
   ]);
   assert.deepEqual(entries['slp-omniroute-lead'].models, [
-    { id: 'room-lead', label: 'room-lead', isDefault: true },
+    { id: 'room-lead', label: 'Lead room', description: 'Implementation leadership capability',
+      thinkingOptions: [{ id: 'high', label: 'High', description: 'Deeper reasoning', isDefault: true }], isDefault: true },
   ]);
+  assert.equal(entries['slp-omniroute-supervisor'].env.OPENAI_BASE_URL, 'https://omniroute.example/v1');
+  assert.equal(entries['slp-omniroute-supervisor'].env.OPENAI_API_KEY, 'SLP_SESSION_OPEN_REQUIRED');
   assert.equal(Object.hasOwn(entries['slp-omniroute-peer'], 'models'), false);
   assert.equal(OwnedProvider.safeParse(entries['slp-omniroute-supervisor']).success, true);
   assert.equal(providerWrittenFieldsEqual(
@@ -246,10 +277,13 @@ test('ready enabled Peer Pool models are published on their managed Peer provide
     ],
   };
 
-  const entries = desiredProviderEntries(launchSet, resolution, '/slp/runtime', '/paseo', null, peerPool);
+  const entries = desiredProviderEntries(launchSet, resolution, '/slp/runtime', '/paseo', null, peerPool, null, [
+    { id: 'room-peer', label: 'Peer room', description: 'Implementation and debugging capability' },
+    { id: 'room-lead', label: 'Lead room', description: 'Harder multi-step work' },
+  ]);
   assert.deepEqual(entries['slp-omniroute-peer'].models, [
-    { id: 'room-peer', label: 'room-peer', isDefault: true },
-    { id: 'room-lead', label: 'room-lead' },
+    { id: 'room-peer', label: 'Peer room', description: 'Implementation and debugging capability', isDefault: true },
+    { id: 'room-lead', label: 'Lead room', description: 'Harder multi-step work' },
   ]);
   assert.equal(Object.hasOwn(entries['slp-codex-peer'], 'models'), false);
 });
@@ -426,6 +460,40 @@ test('live mcp.enabled overridden true while raw is false → RAW_LIVE_DIVERGENC
   assert.equal(daemon.patchCalls.length, 0);
 });
 
+test('0.17 live profile options compatibility mirror preserves raw/live agreement', () => {
+  const logicalProfile = {
+    id: 'slp-supervisor',
+    name: 'SLP Supervisor',
+    provider: 'slp-omniroute-supervisor',
+    featureValues: { auto_accept: true },
+  };
+  const raw = {
+    version: 1,
+    daemon: { mcp: { enabled: true }, agentProfiles: [{
+      ...logicalProfile,
+      featureValues: undefined,
+      options: { auto_accept: true },
+    }] },
+  };
+  const effective = {
+    enabled: true,
+    injectIntoAgents: false,
+    providers: {},
+    agentProfiles: {
+      present: true,
+      value: [logicalProfile],
+    },
+    metadataProviders: [],
+  };
+
+  assert.doesNotThrow(() => assertRawLiveAgreement(raw, effective));
+  effective.agentProfiles.value[0].featureValues = { auto_accept: false };
+  assert.throws(
+    () => assertRawLiveAgreement(raw, effective),
+    error => error instanceof OperationConflict && error.code === 'RAW_LIVE_DIVERGENCE',
+  );
+});
+
 test('pre-existing slp-* provider without adoptIdentical → COLLISION', async t => {
   const home = makeHome(t, {
     version: 1,
@@ -555,6 +623,35 @@ test('rebind still rejects a models-only raw change that differs from generated 
   assert.equal(done.operation.outcome, 'failed');
   assert.ok(opConflicts(home, second.operation.operationId).includes('OWNERSHIP_DRIFT'));
   assert.equal(daemon2.patchCalls.length, 0);
+});
+
+test('rebind preserves an administrator-disabled provider and still applies generated models', async t => {
+  const { home, binaries, daemon, deps } = await makePluginFixture(t);
+  const manager = createManager(deps);
+  const first = await manager.activate(activateInput(home, deps.payload, randomUUID()), daemon);
+  await waitTerminal(manager, home, first.operation.operationId, daemon);
+
+  const routing = {
+    schemaVersion: 1,
+    supervisor: { family: 'omniroute', model: 'room-supervisor' },
+    lead: { family: 'omniroute', model: 'room-lead' },
+  };
+  writeFileSync(join(home, 'slp-runtime', 'state', 'role-routing.json'), `${JSON.stringify(routing, null, 2)}\n`, { mode: 0o600 });
+  const config = readConfigJson(home);
+  config.agents.providers['slp-codex-peer'].enabled = false;
+  writeFileSync(join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+
+  const daemon2 = await makeDaemon(t, home);
+  const manager2 = createManager(makeDeps({ payload: deps.payload, execOpts: { binaries } }));
+  const second = await manager2.activate(activateInput(home, deps.payload, randomUUID()), daemon2);
+  const done = await waitTerminal(manager2, home, second.operation.operationId, daemon2);
+  assert.equal(done.operation.outcome, 'succeeded', JSON.stringify(done.conflicts));
+  const after = readConfigJson(home);
+  assert.equal(after.agents.providers['slp-codex-peer'].enabled, false);
+  assert.deepEqual(after.agents.providers['slp-omniroute-supervisor'].models,
+    [{ id: 'room-supervisor', label: 'room-supervisor', isDefault: true }]);
+  assert.deepEqual(after.agents.providers['slp-omniroute-lead'].models,
+    [{ id: 'room-lead', label: 'room-lead', isDefault: true }]);
 });
 
 test('legacy slp-peer-* profile → COLLISION migration conflict', async t => {
@@ -889,7 +986,7 @@ test('initialProfileFamily selects the profile provider family', async t => {
   assert.equal(lead.provider, 'slp-pi-lead');
 });
 
-test('profiles on first activation write the supplied values verbatim', async t => {
+test('profiles on first activation preserve supplied values across host persistence compatibility', async t => {
   const { home, binaries, daemon, deps } = await makePluginFixture(t);
   const manager = createManager(deps);
   const act = await manager.activate(
@@ -908,12 +1005,12 @@ test('profiles on first activation write the supplied values verbatim', async t 
   const lead = profiles.find(p => p.id === 'slp-lead');
   assert.equal(supervisor.model, 'swe-2-high');
   assert.equal(supervisor.modeId, 'bypass');
-  assert.deepEqual(supervisor.featureValues, { auto_accept: true });
+  assert.deepEqual(profileCompatibilityValue(supervisor).featureValues, { auto_accept: true });
   assert.equal(supervisor.provider, 'slp-codex-supervisor', 'default family applies without a per-role override');
   assert.equal(lead.provider, 'slp-devin-lead', 'per-role family override repoints the provider');
   assert.equal(lead.model, 'swe-2-max');
   assert.equal(lead.modeId, undefined, 'unset fields are never invented');
-  assert.equal(lead.featureValues, undefined);
+  assert.equal(profileCompatibilityValue(lead).featureValues, undefined);
   assert.equal(supervisor.family, undefined, 'family is a picker control, never a persisted field');
 });
 
@@ -947,7 +1044,7 @@ test('profiles on an existing binding apply explicit edits: set, clear, repoint'
   assert.equal(supervisor.modeId, 'bypass', 'absent fields preserve the live value');
   assert.equal(lead.provider, 'slp-codex-lead', 'no family key preserves the live provider');
   assert.equal(lead.model, 'swe-2-max');
-  assert.deepEqual(lead.featureValues, { auto_accept: true });
+  assert.deepEqual(profileCompatibilityValue(lead).featureValues, { auto_accept: true });
 });
 
 test('profiles on an existing binding reject an unavailable family', async t => {
@@ -978,7 +1075,7 @@ test('status exposes live managed-profile values for the bound editor', async t 
   assert.deepEqual(pre.managedProfiles, [], 'no binding → no managed profiles');
   const act = await manager.activate(
     activateInput(home, deps.payload, randomUUID(), {
-      profiles: { lead: { model: 'swe-2-max', modeId: 'bypass' } },
+      profiles: { lead: { model: 'swe-2-max', modeId: 'bypass', featureValues: { auto_accept: true } } },
     }),
     daemon,
   );
@@ -990,6 +1087,7 @@ test('status exposes live managed-profile values for the bound editor', async t 
   assert.equal(lead.provider, 'slp-codex-lead');
   assert.equal(lead.model, 'swe-2-max');
   assert.equal(lead.modeId, 'bypass');
+  assert.deepEqual(lead.featureValues, { auto_accept: true });
   assert.equal(supervisor.model, null);
   assert.equal(supervisor.featureValues, null);
 });
@@ -1442,7 +1540,11 @@ test('installed-impl parity: MiniStore and DaemonConfigStore merge the same patc
   mini.patch(patch1);
   await real.patch(patch1);
   assert.deepEqual(readConfigJson(homeMini), readConfigJson(homeReal), 'patch1 persisted divergence');
-  assert.deepEqual(mini.get(), real.get(), 'patch1 effective divergence');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(mini.get())),
+    JSON.parse(JSON.stringify(real.get())),
+    'patch1 JSON-observable effective divergence',
+  );
 
   const patch2 = {
     removeProviders: ['slp-codex-peer'],
@@ -1454,7 +1556,11 @@ test('installed-impl parity: MiniStore and DaemonConfigStore merge the same patc
   mini.patch(patch2);
   await real.patch(patch2);
   assert.deepEqual(readConfigJson(homeMini), readConfigJson(homeReal), 'patch2 persisted divergence');
-  assert.deepEqual(mini.get(), real.get(), 'patch2 effective divergence');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(mini.get())),
+    JSON.parse(JSON.stringify(real.get())),
+    'patch2 JSON-observable effective divergence',
+  );
 });
 
 test('mixed absent/exact-present adoption computes indexes over the full array', async t => {

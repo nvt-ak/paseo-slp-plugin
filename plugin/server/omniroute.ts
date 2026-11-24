@@ -89,6 +89,18 @@ function view(stableRoot: string): OmniRouteViewValue {
   };
 }
 
+/** Non-secret provider metadata needed while Paseo constructs the derived
+ * Codex client. The bearer key deliberately remains in sessionEnv(). */
+export function configuredOmniRouteBaseUrl(stableRoot: string): string | null {
+  return readConfig(stableRoot).config?.baseUrl ?? null;
+}
+
+/** Cached non-secret model descriptors are safe to project into managed
+ * provider entries so the host snapshot and Jev see the same catalog. */
+export function configuredOmniRouteModels(stableRoot: string): OmniRouteConfigValue["models"] {
+  return readConfig(stableRoot).config?.models ?? [];
+}
+
 function assertCas(stableRoot: string, expected: string | null): void {
   const current = readConfig(stableRoot).sha256;
   if (current !== expected) {
@@ -98,18 +110,62 @@ function assertCas(stableRoot: string, expected: string | null): void {
   }
 }
 
-function parseModels(payload: unknown): { id: string; label: string }[] {
+function parseModels(payload: unknown): OmniRouteConfigValue["models"] {
   if (payload === null || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
     throw new Error("GET /models returned an invalid OpenAI-compatible response");
   }
-  const unique = new Map<string, { id: string; label: string }>();
+  const unique = new Map<string, OmniRouteConfigValue["models"][number]>();
   for (const item of (payload as { data: unknown[] }).data) {
     if (item === null || typeof item !== "object") continue;
     const id = (item as { id?: unknown }).id;
     if (typeof id !== "string" || id.trim() === "" || id.length > 512) continue;
-    const labelValue = (item as { name?: unknown }).name;
+    const displayNameValue = (item as { display_name?: unknown }).display_name;
+    const nameValue = (item as { name?: unknown }).name;
+    const labelValue = typeof displayNameValue === "string" && displayNameValue.trim() !== ""
+      ? displayNameValue
+      : nameValue;
     const label = typeof labelValue === "string" && labelValue.trim() !== "" ? labelValue.trim() : id.trim();
-    unique.set(id.trim(), { id: id.trim(), label: label.slice(0, 512) });
+    const descriptionValue = (item as { description?: unknown }).description;
+    const description = typeof descriptionValue === "string" && descriptionValue.trim() !== ""
+      ? descriptionValue.trim().slice(0, 4000)
+      : null;
+    const thinkingValue = (item as { thinkingOptions?: unknown }).thinkingOptions;
+    const declaredThinkingOptions = Array.isArray(thinkingValue)
+      ? thinkingValue.slice(0, 64).flatMap(raw => {
+          if (raw === null || typeof raw !== "object") return [];
+          const optionId = (raw as { id?: unknown }).id;
+          if (typeof optionId !== "string" || optionId.trim() === "" || optionId.length > 512) return [];
+          const optionLabel = (raw as { label?: unknown }).label;
+          const optionDescription = (raw as { description?: unknown }).description;
+          const isDefault = (raw as { isDefault?: unknown }).isDefault;
+          return [{ id: optionId.trim(),
+            label: typeof optionLabel === "string" && optionLabel.trim() !== "" ? optionLabel.trim().slice(0, 512) : optionId.trim(),
+            ...(typeof optionDescription === "string" && optionDescription.trim() !== ""
+              ? { description: optionDescription.trim().slice(0, 4000) } : {}),
+            ...(typeof isDefault === "boolean" ? { isDefault } : {}) }];
+        })
+      : [];
+    const capabilities = (item as { capabilities?: unknown }).capabilities;
+    const nestedEffortTiers = capabilities !== null && typeof capabilities === "object"
+      ? (capabilities as { effort_tiers?: unknown }).effort_tiers
+      : undefined;
+    const effortTiersValue = Array.isArray((item as { effort_tiers?: unknown }).effort_tiers)
+      ? (item as { effort_tiers: unknown[] }).effort_tiers
+      : nestedEffortTiers;
+    const seenEfforts = new Set<string>();
+    const effortOptions = Array.isArray(effortTiersValue)
+      ? effortTiersValue.slice(0, 64).flatMap(raw => {
+          if (typeof raw !== "string") return [];
+          const effort = raw.trim();
+          if (effort === "" || effort.length > 512 || seenEfforts.has(effort)) return [];
+          seenEfforts.add(effort);
+          return [{ id: effort, label: effort }];
+        })
+      : [];
+    const thinkingOptions = declaredThinkingOptions.length > 0 ? declaredThinkingOptions : effortOptions;
+    unique.set(id.trim(), { id: id.trim(), label: label.slice(0, 512),
+      ...(description ? { description } : {}),
+      ...(thinkingOptions.length ? { thinkingOptions } : {}) });
   }
   const models = [...unique.values()].sort((a, b) => a.id.localeCompare(b.id));
   if (models.length === 0) throw new Error("GET /models returned no usable model IDs");
@@ -183,7 +239,7 @@ export function createOmniRoute(deps: OmniRouteDeps = {}) {
     return { schemaVersion: 1, omniRoute: view(ctx.stableRoot), latencyMs: Math.max(0, now() - started) };
   }
 
-  function catalogModels(daemonHome?: string): { models: { id: string; label: string }[]; error: string | null } {
+  function catalogModels(daemonHome?: string): { models: OmniRouteConfigValue["models"]; error: string | null } {
     const home = daemonHome ?? detectDaemonHome().daemonHome;
     const ctx = resolveHome({ hostId: "local", daemonHome: home });
     const observed = readConfig(ctx.stableRoot);

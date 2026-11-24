@@ -110,7 +110,7 @@ export const DESK_FIELD_POLICY = {
   mint: {
     config: {
       provider: { cell: "RECORD", note: "→ row.provider; also feeds the existing R1/R3 family/role derivation" },
-      cwd: { cell: "RECORD", note: "→ row.createCwd = realpath(cwd); also ROUTE — resolves the repo (§4.2)" },
+      cwd: { cell: "RECORD", note: "→ row.createCwd = realpath(cwd); also ROUTE — resolves the Git repo or non-Git workspace scope (§4.2)" },
       systemPrompt: { cell: "IGNORED", note: "rendered by role injection; not identity" },
       modeId: { cell: "IGNORED", note: "runtime setting, legitimately mutable; not identity" },
       model: { cell: "IGNORED", note: "runtime setting, legitimately mutable; not identity" },
@@ -132,7 +132,7 @@ export const DESK_FIELD_POLICY = {
     agentId: { cell: "RECORD", note: "→ row.agentId; at most one live row per agentId (§3)" },
     workspaceId: { cell: "RECORD", note: "→ row.workspaceId (string or null). Not comparable: the create request carries only {config, env} (agent-manager.js:684-686), no workspace" },
     provider: { cell: "COMPARE_EXACT", note: "against row.provider" },
-    cwd: { cell: "COMPARE_EXACT", note: "realpath(cwd) against row.createCwd; also ROUTE — resolves the repo (§4.2)" },
+    cwd: { cell: "COMPARE_EXACT", note: "realpath(cwd) against row.createCwd; also ROUTE — resolves the Git repo or non-Git workspace scope (§4.2)" },
     reason: { cell: "GATE", note: 'only "create"; resume/refresh/import do not echo env (agent-manager.js:753,783,849)' },
     purpose: { cell: "GATE", note: 'only "interactive"; history opens no working seat' },
     env: { cell: "JOIN", note: "only the SLP_DESK_HANDLE key: absent → no-op (the seat has no membership); every other key IGNORED" },
@@ -143,7 +143,7 @@ export const DESK_FIELD_POLICY = {
       workspaceId: { cell: "COMPARE_EXACT", note: "against row.workspaceId (recorded at bind); null === null matches" },
       parentAgentId: { cell: "IGNORED", note: "derived from the paseo.parent-agent-id label (plugins/lifecycle/index.js:41-50); no mint/bind-side value to compare against; the label is mutable and observed absent on this host (visibility gap). observedParentAgentId belongs to v3/P2-e" },
       provider: { cell: "COMPARE_EXACT", note: "against row.provider" },
-      cwd: { cell: "COMPARE_EXACT", note: "realpath(cwd) against row.createCwd; also ROUTE — resolves the repo (§4.2)" },
+      cwd: { cell: "COMPARE_EXACT", note: "realpath(cwd) against row.createCwd; also ROUTE — resolves the Git repo or non-Git workspace scope (§4.2)" },
       title: { cell: "IGNORED", note: "display label, mutable; not identity" },
     },
   },
@@ -153,7 +153,7 @@ export const DESK_FIELD_POLICY = {
       workspaceId: { cell: "IGNORED", note: "revoke is monotonic toward safety: a live row of agentId is always revoked on archived — comparing cannot change the outcome" },
       parentAgentId: { cell: "IGNORED", note: "as at register" },
       provider: { cell: "IGNORED", note: "as above" },
-      cwd: { cell: "ROUTE", note: "only to locate the ledger (§4.2)" },
+      cwd: { cell: "ROUTE", note: "only to locate the Git repo or non-Git workspace ledger (§4.2)" },
       title: { cell: "IGNORED", note: "as above" },
     },
     archivedAt: { cell: "IGNORED", note: "one clock source: revokedAt = at (the server clock, which also orders the sweep). archivedAt is an unbounded Time with no consumer; P2-e reconciliation may add it" },
@@ -232,7 +232,11 @@ const DESK_SEAT_ASSIGNMENT = "unassigned";
 // Repo resolution (§4.2) — one error, one code.
 // ---------------------------------------------------------------------------
 
+export const DESK_REPOSITORY_HOST_ID = "local";
+export const DESK_WORKSPACE_HOST_ID = "local-workspace";
+
 export interface DeskRepo {
+  hostId: typeof DESK_REPOSITORY_HOST_ID | typeof DESK_WORKSPACE_HOST_ID;
   cwdReal: string;
   gitCommonDir: string;
 }
@@ -242,8 +246,12 @@ function isAbsolute(value: string): boolean {
   return value.startsWith("/");
 }
 
-/** §4.2 — normalize the cwd, probe the git common dir with a bounded
- *  spawnSync, and classify every failure with exactly one code. */
+/** §4.2 — normalize the cwd and prefer the Git common dir when one exists.
+ *  A real directory outside Git is a first-class workspace scope: its
+ *  canonical cwd becomes the stable scope key under a distinct hostId, so it
+ *  can never collide with a repository namespace at the same path. Probe
+ *  failures other than Git's explicit "not a repository" result still fail
+ *  closed instead of silently widening to a workspace scope. */
 function resolveDeskRepo(
   cwd: unknown,
   io: { realpath: (path: string) => string; spawnGit: (cwdReal: string) => ReturnType<typeof spawnSync> },
@@ -261,7 +269,11 @@ function resolveDeskRepo(
   const probe = io.spawnGit(cwdReal);
   if (probe.error !== undefined) return { ok: false, diagnostic: "git-probe-failed" };
   if (probe.signal !== null) return { ok: false, diagnostic: "git-probe-failed" };
-  if (probe.status !== 0) return { ok: false, diagnostic: "not-git" };
+  if (probe.status !== 0) {
+    const stderr = typeof probe.stderr === "string" ? probe.stderr : probe.stderr?.toString("utf8") ?? "";
+    if (!stderr.includes("not a git repository")) return { ok: false, diagnostic: "git-probe-failed" };
+    return { ok: true, repo: { hostId: DESK_WORKSPACE_HOST_ID, cwdReal, gitCommonDir: cwdReal } };
+  }
   const commonDir = typeof probe.stdout === "string" ? probe.stdout.trim() : "";
   if (commonDir.length === 0) return { ok: false, diagnostic: "git-probe-failed" };
   let commonReal: string;
@@ -271,7 +283,7 @@ function resolveDeskRepo(
     return { ok: false, diagnostic: "git-probe-failed" };
   }
   if (commonReal.length > WIRE_LIMITS.targetDaemonHome) return { ok: false, diagnostic: "path-too-long" };
-  return { ok: true, repo: { cwdReal, gitCommonDir: commonReal } };
+  return { ok: true, repo: { hostId: DESK_REPOSITORY_HOST_ID, cwdReal, gitCommonDir: commonReal } };
 }
 
 // ---------------------------------------------------------------------------
@@ -710,6 +722,7 @@ export function createDeskSeat(deps: DeskSeatDeps): DeskSeat {
     spawnSync("git", ["--no-optional-locks", "-C", cwdReal, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
       timeout: LEDGER_LIMITS.hookGitProbeMs,
       encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
     }));
   const randomHandle = deps.randomHandle ?? (() => randomBytes(32).toString("hex"));
   const budgetMs = deps.transactBudgetMs ?? LEDGER_LIMITS.hookDeskTransactMs;
@@ -772,7 +785,7 @@ export function createDeskSeat(deps: DeskSeatDeps): DeskSeat {
    *  budget covers only the store round-trip. A rejected store promise is a
    *  distinct variant so a foreign exception maps to store-io (§6). */
   async function transactFor(
-    gitCommonDir: string,
+    scope: Pick<DeskRepo, "hostId" | "gitCommonDir">,
     command: Record<string, unknown>,
     taskCreateTicketContext?: DeskSeatTaskCreateTicketContext,
   ): Promise<
@@ -780,7 +793,7 @@ export function createDeskSeat(deps: DeskSeatDeps): DeskSeat {
     | { failed: true; error: unknown }
     | { timedOut: false; value: TransactResult | OperationConflict }
   > {
-    const repo = { hostId: "local", gitCommonDir };
+    const repo = { hostId: scope.hostId, gitCommonDir: scope.gitCommonDir };
     const repoKey = repoKeyFor(repo);
     const envelope = {
       repo,
@@ -830,7 +843,7 @@ export function createDeskSeat(deps: DeskSeatDeps): DeskSeat {
         createCwd: resolved.repo.cwdReal,
         ...(taskCreateTicketContext === undefined ? {} : { taskCreateTicketSha256: sha256Hex(taskCreateTicketContext.ticket) }),
       };
-      const settled = await transactFor(resolved.repo.gitCommonDir, command, taskCreateTicketContext);
+      const settled = await transactFor(resolved.repo, command, taskCreateTicketContext);
       if ("failed" in settled) return diagnose(op, diagnosticForError(settled.error));
       if (settled.timedOut) return diagnose(op, "store-timeout");
       const result = settled.value;
@@ -869,7 +882,7 @@ export function createDeskSeat(deps: DeskSeatDeps): DeskSeat {
         provider: input.provider,
         cwd: resolved.repo.cwdReal,
       };
-      const settled = await transactFor(resolved.repo.gitCommonDir, command);
+      const settled = await transactFor(resolved.repo, command);
       if ("failed" in settled) return void diagnose(op, diagnosticForError(settled.error));
       if (settled.timedOut) return void diagnose(op, "store-timeout");
       const result = settled.value;
@@ -896,7 +909,7 @@ export function createDeskSeat(deps: DeskSeatDeps): DeskSeat {
         provider: agent.provider,
         cwd: resolved.repo.cwdReal,
       };
-      const settled = await transactFor(resolved.repo.gitCommonDir, command);
+      const settled = await transactFor(resolved.repo, command);
       if ("failed" in settled) return void diagnose(op, diagnosticForError(settled.error));
       if (settled.timedOut) return void diagnose(op, "store-timeout");
       const result = settled.value;
@@ -916,7 +929,7 @@ export function createDeskSeat(deps: DeskSeatDeps): DeskSeat {
       const resolved = resolveDeskRepo(agent.cwd, io);
       if (!("repo" in resolved)) return void diagnose(op, resolved.diagnostic);
       const command = { kind: "seat.revoke", at: now().toISOString(), agentId: agent.id, reason: "archived" as const };
-      const settled = await transactFor(resolved.repo.gitCommonDir, command);
+      const settled = await transactFor(resolved.repo, command);
       if ("failed" in settled) return void diagnose(op, diagnosticForError(settled.error));
       if (settled.timedOut) return void diagnose(op, "store-timeout");
       const result = settled.value;

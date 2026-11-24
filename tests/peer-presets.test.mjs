@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { selectionFixture } from './helpers/seat-selection-fixture.mjs';
-import { starterPeerOptions } from '../plugin/shared/runtime/peer-presets.ts';
+import { isAutomaticEffort, starterPeerOptions } from '../plugin/shared/runtime/peer-presets.ts';
 import { PeerPool } from '../plugin/shared/contracts.ts';
 import { presetChoiceSet } from '../plugin/server/runtime/cli/preset-routing.ts';
 import { preflightPeerChoice, selectPeerSeat, revalidatePeerSelection } from '../plugin/server/runtime/cli/seat-selection.ts';
@@ -23,11 +23,17 @@ function fixture(t, mode='off') {
 }
 const choice=(f,id,effort='high')=>presetChoiceSet(readCatalog(f.repository,f.home),'peer',f.providers,f.request.routingContext).choices.find(c=>c.optionId===id&&c.thinkingOptionId===effort);
 
+test('OmniRoute none is a pure selectable effort, while unrelated modes remain fixed-only',()=>{
+ assert.equal(isAutomaticEffort({id:'none'}),true);
+ assert.equal(isAutomaticEffort({id:'ultracode'}),false);
+});
+
 test('new pools have exactly five parked defaults, with open IDs and descriptions',()=>{
  const form=freshPresetPoolForm(),built=buildPeerPool(form,()=>[]);
  assert.ok('pool' in built);assert.equal(built.pool.version,2);
  assert.deepEqual(built.pool.options.map(o=>o.displayName),['Fast','Balanced','Advanced','Frontier','Cross-provider']);
  assert.ok(built.pool.options.every(o=>!o.enabled&&o.provider===''&&o.model===''));
+ assert.ok(built.pool.options.every(o=>o.selectionHints?.trim()),'every starter gives Lead/Jev explicit selection evidence');
  assert.equal(built.pool.options[4].runtimeRule,'different-model-provider');
  assert.ok(PeerPool.safeParse(built.pool).success);assert.doesNotThrow(()=>validateCatalog(built.pool));
  assert.equal(peerPoolForm({...built.pool,options:[]}).seats.length,0,'saved empty pool is not reseeded');
@@ -86,7 +92,14 @@ test('Lead discovery and Jev receive the same Human pool policy, sufficiency gui
  assert.equal(body.state.policy,discovery.policy);assert.equal(body.state.selectionGuidance,discovery.selectionGuidance);
  assert.deepEqual(body.state.options,discovery.choices);
  assert.match(body.questions.route_option.instructions,/smallest sufficient/);
+ assert.match(body.questions.route_option.instructions,/Missing metadata, uncertain ranking or a tie/);
+ assert.match(body.questions.route_option.criteria[picked.candidateId],/Human-visible model/);
+ assert.match(body.questions.route_option.criteria[picked.candidateId],/A workhorse for bounded tasks/);
  assert.match(body.questions.route_option.criteria[picked.candidateId],/Less reasoning for settled steps/);
+ const missingDescription=discovery.choices.find(c=>c.optionId==='fast'&&c.thinkingOptionId==='low');
+ assert.match(body.questions.route_option.criteria[missingDescription.candidateId],/missing metadata is not evidence of unsuitability/);
+ assert.match(body.questions.route_option.criteria['no-suitable-option'],/every eligible .*pair is actually unable/);
+ assert.doesNotMatch(body.questions.route_option.criteria['no-suitable-option'],/decline rather than guess/);
  assert.ok(!JSON.stringify(body).includes('PRIVATE_NOTE'));
  assert.equal(selected.selectionEvidence.policy,f.catalog.policy);
  assert.deepEqual(selected.selectionEvidence.choice,picked);

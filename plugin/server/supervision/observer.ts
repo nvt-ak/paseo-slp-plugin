@@ -37,7 +37,7 @@ import { randomUUID } from "node:crypto";
 import type { PluginHookAgent } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
-  defaultsActive, effectiveRoute, explicitRoute, isSlpLead, isSlpPeer,
+  defaultsActive, effectiveRoute, explicitRoute, isSlpLead, isSlpPeer, isSlpSupervisor,
   normalizeSupervisionFile, SUPERVISION_CONFIDENCE_DEFAULT, SupervisionObservation,
 } from "../../shared/supervision.ts";
 import type {
@@ -45,7 +45,10 @@ import type {
   SupervisionObservation as Observation,
 } from "../../shared/supervision.ts";
 import { writePrivate } from "../state-store.ts";
-import { CAPTURE_VERSION, capture, FINISH_MESSAGE_LIMIT, handbackAnchorIndex, isAcceptedSend, sendCoverageOf, VISIBILITY } from "./capture.ts";
+import {
+  CAPTURE_VERSION, capture, FINISH_MESSAGE_LIMIT, handbackAnchorIndex, isAcceptedSend,
+  reportRouteCaseAnchorIndex, sendCoverageOf, VISIBILITY,
+} from "./capture.ts";
 import type { Capture, CapturedMessage, Evidence, Send, TurnEnded, TurnStarted } from "./capture.ts";
 import {
   axisGates, buildQuestions, judge, localGate, MAX_LINK_CANDIDATES, PACKET_VERSION,
@@ -286,6 +289,8 @@ type PaseoAgentSnapshot = {
   status?: unknown;
   archivedAt?: unknown;
   workspaceId?: unknown;
+  cwd?: unknown;
+  title?: unknown;
   labels?: Record<string, unknown> | null;
 };
 type PaseoLike = {
@@ -949,6 +954,116 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     });
   }
 
+  /** Rebuild an exact pre-reload case only when the current Lead slice carries
+   *  a verified message from its report-route Supervisor naming that case. An
+   *  explicit/default configured Supervisor is authoritative. When a shadow
+   *  default has no configured recipient, the exact message sender qualifies
+   *  only after a fresh Lead snapshot names it as paseo.parent-agent-id and a
+   *  fresh sender snapshot proves an active exact SLP Supervisor. The metadata
+   *  ring supplies ids only; the original Peer turn is fetched from the host
+   *  and must reproduce the persisted fingerprint through the normal capture
+   *  path. Missing, inaccessible or mismatched history establishes no case. */
+  async function rehydrateReferencedCases(
+    event: Extract<Capture, { kind: "lead" }>,
+    paseo: PaseoLike,
+    eventOrder: number,
+  ): Promise<Map<string, string>> {
+    const verifiedReportRoutes = new Map<string, string>();
+    const route = routeFor(event.leadId);
+    if (route === null) return verifiedReportRoutes;
+    const entries = [...loadRing().values()].flatMap(row => {
+      if (row.leadAgentId !== event.leadId || row.peerTurnId === null || cases.has(row.fingerprint) ||
+          !row.findings.some(finding => finding.status === "open") ||
+          Date.parse(row.observedAt) + CASE_LIFE_MS <= now()) return [];
+      const anchorSenders = route.supervisorAgentId === null
+        ? new Set(event.anchors.flatMap(anchor => {
+          const senderId = anchor.notification?.event === "message" ? anchor.notification.senderId : null;
+          return senderId !== null && reportRouteCaseAnchorIndex(event.anchors, senderId, row.fingerprint) >= 0
+            ? [senderId] : [];
+        }))
+        : new Set(reportRouteCaseAnchorIndex(event.anchors, route.supervisorAgentId, row.fingerprint) >= 0
+          ? [route.supervisorAgentId] : []);
+      return anchorSenders.size === 0 ? [] : [{ row, anchorSenders }];
+    });
+    for (const { row, anchorSenders } of entries) {
+      if (signal.aborted || cases.has(row.fingerprint) || cases.size >= MAX_CASES || !observeGate().ok) return verifiedReportRoutes;
+      let lead, peer;
+      try {
+        [lead, peer] = await Promise.all([
+          bounded(paseo.agents.ref(row.leadAgentId).refresh(), signal),
+          bounded(paseo.agents.ref(row.peerId).refresh(), signal),
+        ]);
+      } catch {
+        if (!signal.aborted) diag("case-replay-refresh-failed");
+        continue;
+      }
+      if (signal.aborted || !observeGate().ok || routeKeyOf(routeFor(row.leadAgentId)) !== routeKeyOf(route)) return verifiedReportRoutes;
+      const leadAgent = lead?.agent;
+      const peerAgent = peer?.agent;
+      if (!leadAgent || leadAgent.id !== row.leadAgentId || leadAgent.archivedAt !== null || leadAgent.status === "closed" ||
+          !isSlpLead(leadAgent.provider) ||
+          (route.source === "route" && leadAgent.workspaceId !== route.leadWorkspaceId) ||
+          !peerAgent || peerAgent.id !== row.peerId || peerAgent.archivedAt !== null || peerAgent.status === "closed" ||
+          !isSlpPeer(peerAgent.provider) || peerAgent.labels?.["paseo.parent-agent-id"] !== row.leadAgentId) {
+        diag("case-replay-agent-mismatch");
+        continue;
+      }
+      let reportRouteSupervisorId = route.supervisorAgentId;
+      if (route.supervisorAgentId === null) {
+        const parentId = leadAgent.labels?.["paseo.parent-agent-id"];
+        if (typeof parentId !== "string" || !anchorSenders.has(parentId)) {
+          diag("case-replay-report-route-mismatch");
+          continue;
+        }
+        let supervisor;
+        try {
+          supervisor = await bounded(paseo.agents.ref(parentId).refresh(), signal);
+        } catch {
+          if (!signal.aborted) diag("case-replay-supervisor-refresh-failed");
+          continue;
+        }
+        if (signal.aborted || !observeGate().ok || routeKeyOf(routeFor(row.leadAgentId)) !== routeKeyOf(route)) return verifiedReportRoutes;
+        const supervisorAgent = supervisor?.agent;
+        if (!supervisorAgent || supervisorAgent.id !== parentId || supervisorAgent.archivedAt !== null ||
+            supervisorAgent.status === "closed" || !isSlpSupervisor(supervisorAgent.provider)) {
+          diag("case-replay-supervisor-mismatch");
+          continue;
+        }
+        reportRouteSupervisorId = parentId;
+      }
+      const historyEvent: TurnEnded = {
+        agent: {
+          id: row.peerId,
+          provider: peerAgent.provider as string,
+          parentAgentId: row.leadAgentId,
+          workspaceId: typeof peerAgent.workspaceId === "string" ? peerAgent.workspaceId : null,
+          cwd: typeof peerAgent.cwd === "string" ? peerAgent.cwd : "",
+          title: typeof peerAgent.title === "string" ? peerAgent.title : null,
+        },
+        turnId: row.peerTurnId,
+        outcome: { kind: "completed" },
+        timeline: [],
+      };
+      const observed = await readTurnHistory(historyEvent, paseo, signal);
+      if (signal.aborted || !observeGate().ok || cases.has(row.fingerprint)) return verifiedReportRoutes;
+      if (observed === null) { diag("case-replay-history-unavailable"); continue; }
+      const captured = capture(observed, { has: candidateLead });
+      if (captured?.kind !== "peer" || captured.id !== row.fingerprint || captured.leadId !== row.leadAgentId ||
+          captured.peerId !== row.peerId || captured.turnId !== row.peerTurnId) {
+        diag("case-replay-fingerprint-mismatch");
+        continue;
+      }
+      knownLeads.set(row.leadAgentId, { workspaceId: typeof leadAgent.workspaceId === "string" ? leadAgent.workspaceId : null });
+      peers.set(row.peerId, row.leadAgentId);
+      seen.set(captured.id, now());
+      const item = openPeerCase(captured, route, Math.max(0, eventOrder - 1), row);
+      cases.set(item.id, item);
+      if (reportRouteSupervisorId !== null) verifiedReportRoutes.set(item.id, reportRouteSupervisorId);
+      recordRing(item, "observed", "case-replayed");
+    }
+    return verifiedReportRoutes;
+  }
+
   // --- queue machinery ------------------------------------------------------
 
   function enqueue(job: Job): void {
@@ -1150,39 +1265,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       }
       const route = routeFor(event.leadId);
       if (route === null) return; // route removed/off between hook and apply
-      const evidence: CaseEvidence = {
-        ...peerEvidence(event),
-        roomMessages: [], uncertainRoomMessages: [], otherRoomMessages: [],
-        reportMessages: [],
-        laneFlags: [],
-        pendingDelayElapsed: route.pendingDelayMs === 0,
-      };
-      const item: Case = {
-        id: event.id, leadId: event.leadId, peerId: event.peerId, peerTurnId: event.turnId,
-        evidence,
-        due: now() + route.pendingDelayMs,
-        expiresAt: now() + CASE_LIFE_MS,
-        timerUsed: route.pendingDelayMs === 0,
-        handbackOrder: job.order,
-        dirty: true,
-        evidenceVersion: 0,
-        gatedReason: null,
-        disposition: "observed",
-        assessments: 0,
-        observedAt: now(),
-        lastAssessment: null,
-        answers: {},
-        links: { answers: {}, candidates: new Map() },
-        packetHash: null,
-        axes: null,
-        handling: "unjudged",
-        exhausted: false,
-        findings: [],
-        delivery: null,
-        retryAt: null,
-        deferCount: 0,
-        route: { source: route.source, mode: route.mode },
-      };
+      const item = openPeerCase(event, route, job.order);
       // 64 KiB of SERIALIZED bytes — JS string length counts UTF-16 code
       // units, so multibyte text would slip past a `.length` check.
       if (bytesOf(buildEvidencePayload(item, route)) > MAX_EVIDENCE_BYTES) {
@@ -1197,6 +1280,8 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     // this lead; chronology is decided per case by strict start order.
     const route = routeFor(event.leadId);
     if (route === null) return;
+    if (paseo === undefined) return;
+    const replayReportRoutes = await rehydrateReferencedCases(event, paseo, job.order);
     const newFlags = new Set(event.issues);
     // Send coverage of THIS turn (an unrecognized send-shaped call, or a
     // family whose outcomes are never observable) is a room-wide handling
@@ -1346,6 +1431,8 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       const endDerived = handbackAnchorIndex(
         event.anchors, item.peerId,
         item.evidence.handback?.text ?? null,
+      ) >= 0 || reportRouteCaseAnchorIndex(
+        event.anchors, replayReportRoutes.get(item.id) ?? route.supervisorAgentId, item.id,
       ) >= 0;
       const qualifies = startQualifies || endDerived;
       // One chronology rule for EVERY send class: a qualifying send to
@@ -1445,6 +1532,47 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       flags: [...flags],
     };
   };
+
+  function openPeerCase(
+    event: Extract<Capture, { kind: "peer" }>,
+    route: EffectiveRoute,
+    handbackOrder: number,
+    prior?: Observation,
+  ): Case {
+    const observedAt = prior === undefined ? now() : Date.parse(prior.observedAt);
+    const evidence: CaseEvidence = {
+      ...peerEvidence(event),
+      roomMessages: [], uncertainRoomMessages: [], otherRoomMessages: [], reportMessages: [],
+      laneFlags: [],
+      pendingDelayElapsed: prior !== undefined || route.pendingDelayMs === 0,
+    };
+    return {
+      id: event.id, leadId: event.leadId, peerId: event.peerId, peerTurnId: event.turnId,
+      evidence,
+      due: prior === undefined ? now() + route.pendingDelayMs : now(),
+      expiresAt: prior === undefined ? now() + CASE_LIFE_MS : observedAt + CASE_LIFE_MS,
+      timerUsed: prior !== undefined || route.pendingDelayMs === 0,
+      handbackOrder,
+      dirty: true,
+      evidenceVersion: 0,
+      gatedReason: null,
+      disposition: "observed",
+      assessments: prior?.assessmentsUsed ?? 0,
+      observedAt,
+      lastAssessment: prior?.lastAssessment ?? null,
+      answers: {},
+      links: { answers: {}, candidates: new Map() },
+      packetHash: null,
+      axes: null,
+      handling: "unjudged",
+      exhausted: (prior?.assessmentsUsed ?? 0) >= MAX_ASSESSMENTS,
+      findings: prior?.findings.map(finding => ({ ...finding })) ?? [],
+      delivery: prior?.delivery === null || prior?.delivery === undefined ? null : { ...prior.delivery },
+      retryAt: null,
+      deferCount: 0,
+      route: { source: route.source, mode: route.mode },
+    };
+  }
 
   const clearBodies = (item: Case): void => {
     item.evidence.brief = item.evidence.brief === null ? null : { text: "", messageId: item.evidence.brief.messageId, flags: item.evidence.brief.flags };

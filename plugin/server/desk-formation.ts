@@ -300,7 +300,8 @@ export async function runSeatCreate(row: MembershipValue, input: DeskSeatCreateI
   // at execution; absent vs explicit "caller" are different bodies.
   const delivery = input.delivery ?? "caller";
   const automaticPeer = input.role === "peer" && input.runtime === undefined;
-  const placed = input.placement !== undefined;
+  const workspaceCaller = deps.placement?.workspaceScoped === true && input.placement?.kind === "caller";
+  const placed = input.placement !== undefined && !workspaceCaller;
   const preflight = (automaticPeer || placed) && input.placement?.kind !== "worktree" ? async () => {
     const guard = await deps.guard(); if (guard !== null) return guard;
     // Reject oversized input before admission or a paid decision; retained
@@ -309,7 +310,7 @@ export async function runSeatCreate(row: MembershipValue, input: DeskSeatCreateI
     let context: SelectionContext | undefined;
     if (placed) {
       if (!deps.placement || !deps.placementCapability) return reject("CAPABILITY_GAP", "connected placement capabilities unavailable");
-      try { await deps.placementCapability(); context = { sourceRepository: (await deps.placement.source(row)).repository }; }
+      try { await deps.placementCapability(); context = { sourceRepository: await deps.placement.sourceRepository(row, input) }; }
       catch (error) { return error instanceof FormationPlanningError ? selectionFailure(error) : placementFailure(error); }
     } else if (deps.placement) {
       try { await deps.placement.assertCaller(row); const source = await deps.placement.inheritedSource(row); if (source) { await deps.placementCapability?.(); context = { source }; } }

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { DeskSeatCreateInput } from '../plugin/shared/delegation.ts';
 import { createDeskOperations } from '../plugin/server/desk-operation.ts';
 import { createFormationPlanner } from '../plugin/server/desk-formation.ts';
+import { createFormationPlacement } from '../plugin/server/desk-placement.ts';
 import { placementFixture,fixtureGit,committedRepository } from './helpers/formation-placement-fixture.mjs';
 import { createTaskGitIo } from '../plugin/server/desk-task-execution-host.ts';
 
@@ -21,6 +22,86 @@ test('placement schema preserves absent/default and strict caller/existing/workt
   {kind:'caller',workspaceId:'override'},{kind:'existing',workspaceId:'target'},{kind:'existing',workspaceId:'target',reason:'lane',catalogFile:'/foreign'}]){
   assert.equal(DeskSeatCreateInput.safeParse({...base,placement}).success,false);
  }
+});
+
+test('workspace-scoped Supervisor forms an omitted-placement Lead without probing Git',async t=>{
+ const f=placementFixture(t,{role:'lead',callerRole:'supervisor',registration:'missing'});
+ const workspace=realpathSync(f.dir);
+ f.row.createCwd=workspace;
+ f.workspaces.get('caller').workspaceDirectory=workspace;
+ let gitCalls=0;
+ const noGit=async()=>{gitCalls++;throw new Error('Git must not be consulted for caller workspace qualification');};
+ f.deps.placement=createFormationPlacement({
+  repo:{hostId:'local-workspace',gitCommonDir:workspace},host:()=>f.workspaceApi,
+  git:{commonDir:noGit,top:noGit,revParse:noGit,worktreeList:noGit},
+ });
+ const out=await f.run(f.input);
+ assert.equal(out.result.state,'awaiting-caller-delivery',JSON.stringify(out));
+ assert.equal(out.result.workspaceId,'caller');
+ assert.equal(f.snapshots.get('child').cwd,workspace);
+ assert.equal(f.hostCalls.filter(call=>call.kind==='create').length,1);
+ assert.equal(gitCalls,0);
+});
+
+test('workspace-scoped explicit caller placement has the same non-Git qualification without changing its intent body',async t=>{
+ const f=placementFixture(t,{role:'lead',callerRole:'supervisor',registration:'missing'});
+ const workspace=realpathSync(f.dir);
+ f.row.createCwd=workspace;
+ f.workspaces.get('caller').workspaceDirectory=workspace;
+ let gitCalls=0;
+ const noGit=async()=>{gitCalls++;throw new Error('Git must not be consulted for caller workspace qualification');};
+ f.deps.placement=createFormationPlacement({
+  repo:{hostId:'local-workspace',gitCommonDir:workspace},host:()=>f.workspaceApi,
+  git:{commonDir:noGit,top:noGit,revParse:noGit,worktreeList:noGit},
+ });
+ const out=await f.run({...f.input,placement:{kind:'caller'}});
+ assert.equal(out.result.state,'awaiting-caller-delivery',JSON.stringify(out));
+ assert.equal(out.result.workspaceId,'caller');
+ assert.equal(f.snapshots.get('child').cwd,workspace);
+ assert.equal(gitCalls,0);
+});
+
+test('workspace-scoped Supervisor automatically forms an omitted-placement Peer without probing Git',async t=>{
+ const f=placementFixture(t,{role:'peer',callerRole:'supervisor',registration:'missing',mode:'armed',count:2});
+ const workspace=realpathSync(f.dir);
+ mkdirSync(join(workspace,'.paseo-slp'),{recursive:true});
+ writeFileSync(join(workspace,'.paseo-slp/slp-routing.json'),readFileSync(f.poolPath));
+ f.row.createCwd=workspace;
+ f.workspaces.get('caller').workspaceDirectory=workspace;
+ let gitCalls=0;
+ const noGit=async()=>{gitCalls++;throw new Error('Git must not be consulted for caller workspace qualification');};
+ f.deps.placement=createFormationPlacement({
+  repo:{hostId:'local-workspace',gitCommonDir:workspace},host:()=>f.workspaceApi,
+  git:{commonDir:noGit,top:noGit,revParse:noGit,worktreeList:noGit},
+ });
+ const out=await f.run(f.input);
+ assert.equal(out.result.state,'seat-pending',JSON.stringify(out));
+ assert.equal(out.result.workspaceId,'caller');
+ assert.equal(f.snapshots.get('child').cwd,workspace);
+ assert.equal(f.hostCalls.filter(call=>call.kind==='create').length,1);
+ assert.equal(out.phases.find(phase=>phase.name==='route-selected').value.origin,'jev');
+ assert.equal(f.calls.logical,1);
+ assert.equal(f.calls.fetch,1);
+ assert.equal(gitCalls,0);
+});
+
+test('workspace-scoped Lead places a Peer in an existing worktree and qualifies only the target Git repository',async t=>{
+ const f=placementFixture(t,{role:'peer',callerRole:'lead',mode:'armed',count:2});
+ const workspace=realpathSync(f.dir);
+ f.row.createCwd=workspace;
+ f.workspaces.get('caller').workspaceDirectory=workspace;
+ f.workspaces.get('target').workspaceDirectory=realpathSync(f.target);
+ f.deps.placement=createFormationPlacement({
+  repo:{hostId:'local-workspace',gitCommonDir:workspace},host:()=>f.workspaceApi,
+ });
+ const out=await f.run({...f.input,placement:{kind:'existing',workspaceId:'target',reason:'writer worktree'}});
+ assert.equal(out.result.state,'awaiting-caller-delivery',JSON.stringify(out));
+ assert.equal(out.result.workspaceId,'target');
+ assert.equal(f.snapshots.get('child').cwd,realpathSync(f.target));
+ assert.equal(out.phases.find(phase=>phase.name==='target-observed').value.gitCommonDir,f.commonDir);
+ assert.equal(out.phases.find(phase=>phase.name==='route-selected').value.origin,'jev');
+ assert.equal(f.calls.logical,1);
+ assert.equal(f.hostCalls.filter(call=>call.kind==='create').length,1);
 });
 
 for(const kind of ['caller','existing-id','existing-cwd','worktree-gap']){

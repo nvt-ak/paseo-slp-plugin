@@ -73,16 +73,22 @@ const snap = (id, provider, over = {}) => ({
   id, provider, workspaceId: WKS, status: 'idle', archivedAt: null, labels: {}, ...over,
 });
 // SDK double: refresh from `agents`, send recorded (or failed via sendImpl).
-const makePaseo = (agents, { sendImpl } = {}) => {
+const makePaseo = (agents, { sendImpl, histories = {} } = {}) => {
   const refreshed = [];
   const sent = [];
+  const historyReads = [];
   const paseo = {
     refreshed,
     sent,
+    historyReads,
     agents: {
       ref(id) {
         return {
           refresh: async () => { refreshed.push(id); return { agent: agents[id] ?? null }; },
+          ...(histories[id] === undefined ? {} : { timeline: { refetch: async options => {
+            historyReads.push({ id, options });
+            return typeof histories[id] === 'function' ? histories[id]() : histories[id];
+          } } }),
           send: async (text, options) => {
             sent.push({ id, text, options });
             if (sendImpl) await sendImpl(id, text, options);
@@ -121,6 +127,12 @@ const leadEnd = (timeline, over = {}) => ({
   timeline,
 });
 const leadStart = (turnId, over = {}) => ({ agent: leadHook(over.agent ?? {}), turnId });
+const agentMessage = (callId, senderId, text, event = 'message') => ({
+  type: 'tool_call', name: 'agent_message', callId: `paseo-agent-message:${callId}`,
+  status: 'completed', error: null,
+  agentMessage: { event, sender: { id: senderId }, text },
+  detail: { type: 'plain_text', text },
+});
 // The host's notify-on-finish envelope (agent-prompt.js
 // formatSystemNotificationPrompt + formatFinishNotificationBody): the status
 // line names the child agent id and the agent-response section embeds the
@@ -176,7 +188,7 @@ const BRIEF_GAP = { leadBrief: 'drift', peerHandback: 'satisfied', leadHandling:
 const NO_ACTION = { leadBrief: 'satisfied', peerHandback: 'satisfied', leadHandling: 'no_action_required' };
 const HANDLED_NO_ACTION = () => ({ ...NO_ACTION });
 
-const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, localGate: caseGate, sendImpl, deferRetryMs, recipientProbeMs, httpTimeoutMs, log, now } = {}) => {
+const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, histories, localGate: caseGate, sendImpl, deferRetryMs, recipientProbeMs, httpTimeoutMs, log, now } = {}) => {
   const stableRoot = join(home, 'slp-runtime');
   const observer = createSupervisionObserver({
     stableRoot,
@@ -191,7 +203,7 @@ const makeObserver = (t, { home, gate = GATE_OK, ask, agents = {}, localGate: ca
     ...(log === undefined ? {} : { log }),
     ...(now === undefined ? {} : { now }),
   });
-  const paseo = makePaseo(agents, { sendImpl });
+  const paseo = makePaseo(agents, { sendImpl, histories });
   t.after(() => observer.stop());
   return { observer, paseo, stableRoot };
 };
@@ -1086,6 +1098,61 @@ test('observer: a steered finish notification qualifies sends on a pre-handback 
   assert.ok(!rows[0].visibility.includes('lead-start-unmatched'));
 });
 
+test('observer: a case-specific report-route message qualifies a Lead correction after handback across a turn boundary', async t => {
+  const { observer, paseo, home, calls } = await baseSetup(t, {
+    route: { pendingDelayMs: 60_000 },
+    responses: [
+      { leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' },
+      { leadHandling: 'handled', dispositionMessage: LAST, handbackCorrection: LAST },
+    ],
+  });
+  observer.onStart(leadStart('turn-l1'));
+  observer.onCreated(peerHook(), paseo);
+  observer.onTurn(peerTurn(), paseo);
+  await observer.idle();
+  const [before] = ringRows(home);
+  assert.equal(before.findings[0].status, 'open');
+  observer.onTurn(leadEnd([
+    agentMessage('supervisor-correction', SUP, `Reconcile supervision case ${before.fingerprint}.`),
+    codexSend('c1', PEER, 'The blocked handback is superseded; the accepted candidate remains closed.'),
+  ], { turnId: 'turn-l1' }), paseo);
+  await observer.idle();
+  const [after] = ringRows(home);
+  assert.equal(after.counts.roomMessages, 1);
+  assert.equal(after.counts.uncertainRoomMessages, 0);
+  assert.ok(after.visibility.includes('lead-start-end-derived'));
+  assert.ok(!after.visibility.includes('lead-start-unmatched'));
+  assert.equal(calls.length, 2, 'confirmed correction re-arms assessment');
+  assert.equal(after.lastAssessment.links.handbackCorrection, 'c1');
+  assert.deepEqual([after.findings[0].status, after.findings[0].resolvedBy], ['resolved', 'c1']);
+  assert.equal(after.state, 'evaluated');
+});
+
+for (const [name, sender, reference] of [
+  ['wrong sender', OTHER, caseId => caseId],
+  ['wrong case', SUP, () => '0'.repeat(64)],
+]) {
+  test(`observer: a report-route anchor remains uncertain for ${name}`, async t => {
+    const { observer, paseo, home, calls } = await baseSetup(t);
+    observer.onStart(leadStart('turn-l1'));
+    observer.onCreated(peerHook(), paseo);
+    observer.onTurn(peerTurn(), paseo);
+    await observer.idle();
+    const [before] = ringRows(home);
+    observer.onTurn(leadEnd([
+      agentMessage('not-an-anchor', sender, `Reconcile supervision case ${reference(before.fingerprint)}.`),
+      codexSend('c1', PEER, 'ack'),
+    ], { turnId: 'turn-l1' }), paseo);
+    await settle(observer);
+    const [after] = ringRows(home);
+    assert.equal(calls.length, 1, 'uncertain send does not re-arm Jev');
+    assert.equal(after.counts.roomMessages, 0);
+    assert.equal(after.counts.uncertainRoomMessages, 1);
+    assert.ok(after.visibility.includes('lead-start-unmatched'));
+    assert.ok(!after.visibility.includes('lead-start-end-derived'));
+  });
+}
+
 test('observer: 0.12 projected finish notification qualifies a steered delivery, excluding older sends', async t => {
   const { observer, paseo, home } = await baseSetup(t);
   observer.onStart(leadStart('turn-l1'));
@@ -1536,6 +1603,221 @@ test('observer: ring persists metadata only — no bodies, survives reload', asy
   assert.equal(view.observations[0].findings[0].axis, 'brief', 'findings survive as metadata');
   assert.deepEqual(view.observations[0].route, { source: 'route', mode: 'shadow' });
 });
+
+test('observer: a case-specific Supervisor anchor safely rehydrates a pre-reload Peer turn and resolves its finding once', async t => {
+  const home = makeHome(t);
+  writeRoutes(home, [route({ pendingDelayMs: 0 })]);
+  const firstAsk = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' }]);
+  const first = makeObserver(t, { home, agents: liveAgents(), ask: firstAsk.ask });
+  const original = peerTurn();
+  first.observer.onCreated(peerHook(), first.paseo);
+  first.observer.onTurn(original, first.paseo);
+  await first.observer.idle();
+  const before = ringRows(home)[0];
+  assert.equal(before.findings[0].status, 'open');
+  await first.observer.stop();
+
+  const entries = original.timeline.map(item => ({ turnId: original.turnId, item }));
+  const histories = { [PEER]: {
+    agentId: PEER, entries, hasOlder: false, hasNewer: false,
+    error: null, reset: false, staleCursor: false, gap: false,
+  } };
+  const corrected = makeAsk([{
+    leadBrief: 'satisfied', peerHandback: 'satisfied', leadHandling: 'handled',
+    dispositionMessage: LAST, handbackCorrection: LAST,
+  }]);
+  const second = makeObserver(t, { home, agents: liveAgents(), histories, ask: corrected.ask });
+  const correction = `Correction for case ${before.fingerprint}: the earlier BLOCKED handback is superseded.`;
+  second.observer.onTurn(leadEnd([
+    agentMessage('supervisor-anchor', SUP, `Reconcile exact case ${before.fingerprint}.`),
+    codexSend('correction-call', PEER, correction),
+  ], { turnId: 'turn-after-reload' }), second.paseo);
+  await second.observer.idle();
+
+  const after = ringRows(home).find(row => row.fingerprint === before.fingerprint);
+  assert.equal(second.paseo.historyReads.length, 1, 'the exact Peer turn is fetched once');
+  assert.equal(corrected.calls.length, 1, 'the reconstructed case is assessed once');
+  assert.equal(after.findings[0].status, 'resolved');
+  assert.equal(after.findings[0].resolvedBy, 'correction-call');
+  assert.equal(after.lastAssessment.links.handbackCorrection, 'correction-call');
+
+  second.observer.onTurn(leadEnd([
+    agentMessage('supervisor-anchor-2', SUP, `Reconcile exact case ${before.fingerprint}.`),
+    codexSend('correction-call-2', PEER, correction),
+  ], { turnId: 'turn-replay-again' }), second.paseo);
+  await second.observer.idle();
+  assert.equal(second.paseo.historyReads.length, 1, 'resolved metadata is not replayed again');
+  assert.equal(corrected.calls.length, 1, 'idempotent replay has no duplicate assessment');
+});
+
+test('observer: a default shadow case rehydrates through the verified Lead parent Supervisor', async t => {
+  const home = makeHome(t);
+  writeConfig(home, { defaults: { mode: 'shadow', supervisorAgentId: null, supervisorWorkspaceId: null, pendingDelayMs: 0 } });
+  const agents = liveAgents({
+    [LEAD]: snap(LEAD, 'slp-codex-lead', { labels: { 'paseo.parent-agent-id': SUP } }),
+  });
+  const firstAsk = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' }]);
+  const first = makeObserver(t, { home, agents, ask: firstAsk.ask });
+  const original = peerTurn();
+  first.observer.onCreated(leadHook(), first.paseo);
+  first.observer.onCreated(peerHook(), first.paseo);
+  first.observer.onTurn(original, first.paseo);
+  await first.observer.idle();
+  const before = ringRows(home)[0];
+  assert.equal(before.findings[0].status, 'open');
+  await first.observer.stop();
+
+  const histories = { [PEER]: {
+    agentId: PEER, entries: original.timeline.map(item => ({ turnId: original.turnId, item })),
+    hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false,
+  } };
+  const corrected = makeAsk([{
+    leadBrief: 'satisfied', peerHandback: 'satisfied', leadHandling: 'handled',
+    dispositionMessage: LAST, handbackCorrection: LAST,
+  }]);
+  const second = makeObserver(t, { home, agents, histories, ask: corrected.ask });
+  second.observer.onTurn(leadEnd([
+    agentMessage('supervisor-anchor', SUP, `Reconcile exact case ${before.fingerprint}.`),
+    codexSend('correction-call', PEER, `Correction for case ${before.fingerprint}.`),
+  ], { turnId: 'turn-default-after-reload' }), second.paseo);
+  await second.observer.idle();
+
+  const after = ringRows(home).find(row => row.fingerprint === before.fingerprint);
+  assert.equal(second.paseo.historyReads.length, 1);
+  assert.ok(second.paseo.refreshed.includes(SUP), 'the Lead parent is refreshed as the report-route Supervisor');
+  assert.equal(corrected.calls.length, 1);
+  assert.equal(after.findings[0].status, 'resolved');
+  assert.equal(after.lastAssessment.links.handbackCorrection, 'correction-call');
+});
+
+for (const scenario of [
+  {
+    name: 'wrong parent sender',
+    agents: liveAgents({
+      [LEAD]: snap(LEAD, 'slp-codex-lead', { labels: { 'paseo.parent-agent-id': OTHER } }),
+      [OTHER]: snap(OTHER, 'slp-codex-supervisor'),
+    }),
+  },
+  {
+    name: 'missing parent label',
+    agents: liveAgents({ [LEAD]: snap(LEAD, 'slp-codex-lead') }),
+  },
+  {
+    name: 'parent is not an SLP Supervisor',
+    agents: liveAgents({
+      [LEAD]: snap(LEAD, 'slp-codex-lead', { labels: { 'paseo.parent-agent-id': SUP } }),
+      [SUP]: snap(SUP, 'slp-codex-peer'),
+    }),
+  },
+]) {
+  test(`observer: default shadow stale-case replay stays unresolved when ${scenario.name}`, async t => {
+    const home = makeHome(t);
+    writeConfig(home, { defaults: { mode: 'shadow', supervisorAgentId: null, supervisorWorkspaceId: null, pendingDelayMs: 0 } });
+    const initialAgents = liveAgents({
+      [LEAD]: snap(LEAD, 'slp-codex-lead', { labels: { 'paseo.parent-agent-id': SUP } }),
+    });
+    const firstAsk = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' }]);
+    const first = makeObserver(t, { home, agents: initialAgents, ask: firstAsk.ask });
+    const original = peerTurn();
+    first.observer.onCreated(leadHook(), first.paseo);
+    first.observer.onCreated(peerHook(), first.paseo);
+    first.observer.onTurn(original, first.paseo);
+    await first.observer.idle();
+    const before = ringRows(home)[0];
+    await first.observer.stop();
+
+    const histories = { [PEER]: {
+      agentId: PEER, entries: original.timeline.map(item => ({ turnId: original.turnId, item })),
+      hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false,
+    } };
+    const replayAsk = makeAsk([HANDLED]);
+    const second = makeObserver(t, { home, agents: scenario.agents, histories, ask: replayAsk.ask });
+    second.observer.onTurn(leadEnd([
+      agentMessage('supervisor-anchor', SUP, `Reconcile exact case ${before.fingerprint}.`),
+      codexSend('correction-call', PEER, 'correction'),
+    ], { turnId: `turn-default-${scenario.name}` }), second.paseo);
+    await second.observer.idle();
+
+    assert.equal(second.paseo.historyReads.length, 0, 'unverified report-route ownership cannot fetch Peer history');
+    assert.equal(replayAsk.calls.length, 0);
+    assert.equal(ringRows(home).find(row => row.fingerprint === before.fingerprint).findings[0].status, 'open');
+  });
+}
+
+for (const scenario of [
+  {
+    name: 'missing history',
+    histories: { [PEER]: { agentId: PEER, entries: [], hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false } },
+  },
+  {
+    name: 'inaccessible history',
+    histories: { [PEER]: () => { throw new Error('unavailable'); } },
+  },
+  {
+    name: 'mismatched turn body',
+    histories: { [PEER]: {
+      agentId: PEER, entries: [
+        { turnId: 'turn-p1', item: userMsg('different brief') },
+        { turnId: 'turn-p1', item: asstMsg('different handback') },
+      ], hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false,
+    } },
+  },
+]) {
+  test(`observer: stale-case replay stays unresolved for ${scenario.name}`, async t => {
+    const home = makeHome(t);
+    writeRoutes(home, [route({ pendingDelayMs: 0 })]);
+    const initial = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' }]);
+    const first = makeObserver(t, { home, agents: liveAgents(), ask: initial.ask });
+    first.observer.onCreated(peerHook(), first.paseo);
+    first.observer.onTurn(peerTurn(), first.paseo);
+    await first.observer.idle();
+    const before = ringRows(home)[0];
+    await first.observer.stop();
+
+    const replayAsk = makeAsk([HANDLED]);
+    const second = makeObserver(t, { home, agents: liveAgents(), histories: scenario.histories, ask: replayAsk.ask });
+    second.observer.onTurn(leadEnd([
+      agentMessage('supervisor-anchor', SUP, `Reconcile exact case ${before.fingerprint}.`),
+      codexSend('correction-call', PEER, 'correction'),
+    ], { turnId: `turn-${scenario.name}` }), second.paseo);
+    await second.observer.idle();
+    const after = ringRows(home).find(row => row.fingerprint === before.fingerprint);
+    assert.equal(after.findings[0].status, 'open');
+    assert.equal(replayAsk.calls.length, 0, 'unverified history never reaches Jev');
+  });
+}
+
+for (const scenario of [
+  { name: 'wrong sender', sender: OTHER, caseId: null },
+  { name: 'wrong case', sender: SUP, caseId: 'f'.repeat(64) },
+]) {
+  test(`observer: stale-case replay stays unresolved for ${scenario.name}`, async t => {
+    const home = makeHome(t);
+    writeRoutes(home, [route({ pendingDelayMs: 0 })]);
+    const initial = makeAsk([{ leadBrief: 'satisfied', peerHandback: 'drift', leadHandling: 'pending' }]);
+    const first = makeObserver(t, { home, agents: liveAgents(), ask: initial.ask });
+    const original = peerTurn();
+    first.observer.onCreated(peerHook(), first.paseo);
+    first.observer.onTurn(original, first.paseo);
+    await first.observer.idle();
+    const before = ringRows(home)[0];
+    await first.observer.stop();
+    const histories = { [PEER]: {
+      agentId: PEER, entries: original.timeline.map(item => ({ turnId: original.turnId, item })),
+      hasOlder: false, hasNewer: false, error: null, reset: false, staleCursor: false, gap: false,
+    } };
+    const replayAsk = makeAsk([HANDLED]);
+    const second = makeObserver(t, { home, agents: liveAgents(), histories, ask: replayAsk.ask });
+    second.observer.onTurn(leadEnd([
+      agentMessage('supervisor-anchor', scenario.sender, `Reconcile exact case ${scenario.caseId ?? before.fingerprint}.`),
+      codexSend('correction-call', PEER, 'correction'),
+    ], { turnId: `turn-${scenario.name}` }), second.paseo);
+    await second.observer.idle();
+    assert.equal(second.paseo.historyReads.length, 0, 'an unverified anchor cannot fetch history');
+    assert.equal(replayAsk.calls.length, 0);
+    assert.equal(ringRows(home).find(row => row.fingerprint === before.fingerprint).findings[0].status, 'open');
+  });
+}
 
 test('observer: cross-Peer disposition — a verified message to another direct Peer can carry handling', async t => {
   const { observer, paseo, home, calls } = await baseSetup(t);
@@ -2112,7 +2394,7 @@ test('mixed: claude in both roles — all three axes, the accepted Lead send lin
   const rows = ringRows(home);
   assert.equal(rows[0].state, 'evaluated');
   assert.equal(rows[0].lastAssessment.links.dispositionMessage, 'c1');
-  assert.equal(rows[0].lastAssessment.captureVersion, 'slp-capture-8');
+  assert.equal(rows[0].lastAssessment.captureVersion, 'slp-capture-9');
 });
 
 test('mixed: a related rejected or canceled Lead send keeps handling unknown, offers no candidate and sends no body', async t => {

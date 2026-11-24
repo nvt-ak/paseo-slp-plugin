@@ -19,7 +19,7 @@ import type {
 } from "../../shared/contracts.ts";
 import { errorMessage } from "../manager-state.ts";
 import type { Colors } from "../ui-kit.tsx";
-import { Badge, Button, Card, ChipSelect, Field, styles, SwitchRow } from "../ui-kit.tsx";
+import { Badge, Button, Card, ChipSelect, Field, styles, SummaryTile, SwitchRow } from "../ui-kit.tsx";
 
 // Jev provider kinds — the same pin/defaults plugin/server/runtime/cli/jev.ts enforces
 // daemon-side. Changing kind resets model/baseUrl to the kind's defaults.
@@ -315,8 +315,8 @@ export function JevCard({ colors, target, jev }: {
   return (
     <Card
       colors={colors}
-      title="Jev"
-      subtitle="Bounded routing decisions — the bound desk resolves Peer selection server-side. When independent selection is requested, the Lead chooses from the returned options. The compatibility CLI uses `slp route-decide` and offline receipt verification in prepare. All toggles default off; armed routing fails closed on errors."
+      title="Decision engine"
+      subtitle="Configure the model that evaluates bounded routing choices. Armed routing fails closed when Jev is unavailable."
     >
       {// Mockup recovery finding — the three load states are distinct:
        // loading notice, an error branch with Retry, and the loaded
@@ -344,6 +344,32 @@ export function JevCard({ colors, target, jev }: {
             </Text>
             {jev.loadError ? <Button colors={colors} label="Retry" onPress={() => jev.retryLoad()} /> : null}
           </View> : null}
+          <View style={styles.summaryGrid}>
+            <SummaryTile
+              colors={colors}
+              label="Jev"
+              value={!jev.view.configured ? "Not configured" : jev.view.enabled === true ? "Enabled" : "Disabled"}
+              tone={!jev.view.configured ? "warning" : jev.view.enabled === true ? "good" : "neutral"}
+            />
+            <SummaryTile
+              colors={colors}
+              label="Routing"
+              value={jev.view.enabled === true && jev.view.capabilities?.routing === true ? "Armed" : "Off"}
+              tone={jev.view.enabled === true && jev.view.capabilities?.routing === true ? "good" : "neutral"}
+            />
+            <SummaryTile
+              colors={colors}
+              label="Credential"
+              value={jev.view.hasKey ? jev.view.keyPermissionsOk === false ? "Fix permissions" : "Stored" : keyOptional ? "Optional" : "Missing"}
+              tone={jev.view.keyPermissionsOk === false || (!keyOptional && !jev.view.hasKey) ? "warning" : jev.view.hasKey ? "good" : "neutral"}
+            />
+            <SummaryTile
+              colors={colors}
+              label="Last test"
+              value={jev.test === null ? "Not run" : jev.test.ok ? "Connected" : "Failed"}
+              tone={jev.test === null ? "neutral" : jev.test.ok ? "good" : "bad"}
+            />
+          </View>
           {// Saved provider strip — the SAVED provider/model/baseUrl
            // stays visible above the unsaved settings so a dirty draft
            // never looks like the live config (mockup finding 1).
@@ -377,7 +403,7 @@ export function JevCard({ colors, target, jev }: {
           </View>
           <View style={[styles.cardHeadRow, { justifyContent: "space-between" }]}>
             <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-              {jev.dirty ? "Unsaved settings" : "Settings"}
+              {jev.dirty ? "Unsaved connection settings" : "Connection settings"}
             </Text>
             {jev.dirty ? <Badge colors={colors} label="Apply before key actions" tone="draft" /> : null}
           </View>

@@ -1,8 +1,10 @@
 // Formation-only placement. Git/common-dir and configuration pins are local;
 // workspace identity comes from the connected SDK. No worktree creation/setup.
-// One desk = one Git repository: placement stays in the caller's repository,
-// except that a Supervisor may place a Lead in another repository's existing
-// workspace; that Lead registers in, and is pinned to, the target repository.
+// A repository-scoped desk stays in its Git repository, except that a
+// Supervisor may place a Lead in another repository's existing workspace. A
+// workspace-scoped desk has no caller Git identity: omitted placement stays in
+// the exact caller workspace, while an explicit existing target is qualified
+// and pinned by that target's repository before a native effect.
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -86,10 +88,11 @@ function directory(value: string): string {
 }
 
 export function createFormationPlacement(deps: {
-  repo: { gitCommonDir: string }; host: () => FormationWorkspaceApi | null; git?: Git;
+  repo: { hostId?: string; gitCommonDir: string }; host: () => FormationWorkspaceApi | null; git?: Git;
   budgets?: { readMs: number; effectMs: number };
 }) {
   const git = deps.git ?? createTaskGitIo();
+  const workspaceScoped = deps.repo.hostId === "local-workspace";
   const budgets = deps.budgets ?? { readMs: 8000, effectMs: 20000 };
   if (!Object.values(budgets).every(n => Number.isSafeInteger(n) && n > 0)) throw new Error("invalid formation wait budget");
   let handle: FormationWorkspaceHandle | undefined;
@@ -142,10 +145,12 @@ export function createFormationPlacement(deps: {
       head: await head(located.repository), configuration: located.configuration };
   };
   const source = (row: MembershipValue) => sourceAt(row.createCwd);
-  // A pin outside the caller's repository exists only for a Supervisor caller;
-  // its source is re-located from the target workspace, never the caller.
+  // A repository-scope pin outside the caller's repository exists only for a
+  // Supervisor caller. A workspace scope has no caller repository; every
+  // explicit target source is therefore re-located from the target itself.
   const pinnedSource = (row: MembershipValue, pin: FormationTargetPin) => {
     if (pin.gitCommonDir === deps.repo.gitCommonDir) return source(row);
+    if (workspaceScoped) return sourceAt(pin.cwd, pin.gitCommonDir);
     if (row.role !== "supervisor") throw new FormationPlacementError("CAPABILITY_GAP", "only a Supervisor may place a Lead in another repository", pin.workspaceId);
     return sourceAt(pin.cwd, pin.gitCommonDir);
   };
@@ -207,26 +212,41 @@ export function createFormationPlacement(deps: {
       throw new FormationPlacementError(code, "placement repository is nested with the caller's repository; a cross-repository Lead requires checkouts that neither contain nor are contained by the caller's", workspaceId);
     }
   };
-  // Supervisor + Lead + existing placement is the only combination that may
-  // leave the caller's repository. Every other request, and any failed
-  // classification read, keeps the caller's repo and its historical path.
+  // Supervisor + Lead + existing placement is the only repository-scoped
+  // combination that may leave the caller's repository. Workspace-scoped
+  // orchestrators may target an existing repository because there is no
+  // caller repository to escape; the target still receives full Git pins.
   const placementRepository = async (row: MembershipValue, input: DeskSeatCreateInputValue, key: string) => {
     const placement = input.placement;
-    if (placement?.kind !== "existing" || row.role !== "supervisor" || input.role !== "lead") return null;
+    if (placement?.kind !== "existing") return null;
+    if (!workspaceScoped && (row.role !== "supervisor" || input.role !== "lead")) return null;
     let start: string, repo: string;
     try {
       start = placement.cwd !== undefined ? directory(placement.cwd)
         : await liveDirectory(placement.workspaceId!, null, key, null);
       repo = await observeCommon(start);
-    } catch { return null; }
+    } catch (error) {
+      if (workspaceScoped) throw error;
+      return null;
+    }
     if (repo === deps.repo.gitCommonDir) return null;
-    await assertSeparate(row.createCwd, start, "CAPABILITY_GAP", placement.workspaceId);
+    if (!workspaceScoped) await assertSeparate(row.createCwd, start, "CAPABILITY_GAP", placement.workspaceId);
     return { repo, start };
   };
   return {
+    workspaceScoped,
     source,
+    sourceRepository: async (row: MembershipValue, input: DeskSeatCreateInputValue) => {
+      if (!workspaceScoped) return (await source(row)).repository;
+      if (input.placement?.kind !== "existing") return directory(row.createCwd);
+      const target = await placementRepository(row, input,
+        canonicalSha256([row.agentId, input.requestId, "preflight-repository-read"]));
+      if (target === null) throw new FormationPlacementError("CAPABILITY_GAP", "placement target Git repository cannot be resolved");
+      return (await sourceAt(target.start, target.repo)).repository;
+    },
     get protocolRepository() { return observedProtocolRepository; },
     async inheritedSource(row: MembershipValue): Promise<FormationSourcePin | undefined> {
+      if (workspaceScoped) return undefined;
       const located = await locateSource(row.createCwd);
       observedProtocolRepository = located.repository;
       return located.inherited ? { repository: located.repository, gitCommonDir: deps.repo.gitCommonDir,
@@ -237,11 +257,16 @@ export function createFormationPlacement(deps: {
         throw new FormationPlacementError("ROUTE_DRIFT", "inherited formation source/configuration changed");
       }
     },
-    async assertCaller(row: MembershipValue) { await common(directory(row.createCwd)); },
+    async assertCaller(row: MembershipValue) {
+      const cwd = directory(row.createCwd);
+      if (!workspaceScoped) await common(cwd);
+    },
     async verifyCaller(row: MembershipValue) {
       if (row.workspaceId === null) throw new FormationPlacementError("CAPABILITY_GAP", "caller requires its exact bound workspace");
-      const cwd = directory(row.createCwd); await common(cwd);
-      await liveDirectory(row.workspaceId, cwd, canonicalSha256([row.agentId, row.workspaceId, "caller-read"]));
+      const cwd = directory(row.createCwd);
+      if (!workspaceScoped) await common(cwd);
+      await liveDirectory(row.workspaceId, cwd, canonicalSha256([row.agentId, row.workspaceId, "caller-read"]),
+        workspaceScoped ? null : deps.repo.gitCommonDir);
       // No HEAD/config lease is introduced for historical omitted-placement
       // calls, including orientation in an unborn repository. No extra phase.
     },
@@ -295,7 +320,9 @@ export function createFormationPlacement(deps: {
       await checkConfiguration(pin.source, observed.cwd);
       // Registrations may change while formation awaits; recheck before every
       // cross-repository effect and delivery. Same-repository pins skip this.
-      if (pin.gitCommonDir !== deps.repo.gitCommonDir) await assertSeparate(row.createCwd, observed.cwd, "ROUTE_DRIFT", pin.workspaceId);
+      if (!workspaceScoped && pin.gitCommonDir !== deps.repo.gitCommonDir) {
+        await assertSeparate(row.createCwd, observed.cwd, "ROUTE_DRIFT", pin.workspaceId);
+      }
     },
     async create(pin: Pick<FormationTargetPin, "workspaceId">, options: TaskWorkspaceCreateOptions) {
       if (!handle || handle.id !== pin.workspaceId) throw new FormationPlacementError("CAPABILITY_GAP", "qualified workspace handle unavailable", pin.workspaceId);

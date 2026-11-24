@@ -77,6 +77,7 @@ for (const path of ['snapshot', 'legacy', 'loading']) {
     const models = Array.from({ length: 160 }, (_, i) => ({
       id: i % 20 === 0 ? `swe-2-${160 - i}` : `fusion-${i}`,
       label: `Host model ${i}`,
+      description: `Host capability ${i}`,
       thinkingOptions: [{ id: 'high', label: 'High', isDefault: true, metadata: { rank: i } }],
       defaultThinkingOptionId: 'high',
     }));
@@ -90,6 +91,7 @@ for (const path of ['snapshot', 'legacy', 'loading']) {
     const request = CatalogInput.parse({ ...baseInput, modelPrefix: 'swe-2-', model: 'fusion-1' });
     const filtered = CatalogOutput.parse(await loadCatalog(request, paseo));
     assert.equal(full.models.length, 160);
+    assert.equal(full.models[0].description, 'Host capability 0', 'model descriptions reach routing consumers');
     assert.equal(filtered.models.length, 8);
     assert.deepEqual(filtered, { ...full, models: full.models.filter(m => m.id.startsWith('swe-2-')) });
     assert.ok(JSON.stringify(filtered).length < JSON.stringify(full).length / 10, 'payload shrinks over 90%');

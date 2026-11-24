@@ -95,8 +95,11 @@ is allowed for a local endpoint. The key lives separately at
 `slp-runtime/state/omniroute.key` with mode `0600`; RPC responses, receipts and
 logs expose only whether a usable key exists. **Refresh models** explicitly calls
 `GET <base-url>/models` and caches the returned model IDs. Custom sessions
-receive `OPENAI_BASE_URL` and `OPENAI_API_KEY` only during `session_open` and fail
-closed when settings or the private key are missing.
+receive the real `OPENAI_API_KEY` only during `session_open` and fail closed when
+settings or the private key are missing. Activation publishes the non-secret
+base URL plus a fixed non-secret key sentinel so Paseo can construct Codex's
+custom provider before the session hook runs; the sentinel is never used as a
+credential for a managed session.
 
 This belongs in the plugin because secure, per-session credential injection and
 the compatibility ID and `slp-omniroute-*` provider lifecycle are host invariants. Repository protocol
@@ -184,12 +187,17 @@ Setup is one-time; per task only steps 4–5 repeat.
    re-activation. Leave it off and each model follows the prompt's own
    language; nothing is injected.
 3. Initialize each work repo once and onboard it (below).
-4. Per task: **New agent** in the repo's workspace → profile
+4. Per task: **New agent** in the repository or multi-repository directory workspace → profile
    **SLP Supervisor** → title `Supervisor — <task>` → an objective:
 
    ```text
    <task — e.g. fix bug A, add feature B, review change C>
    ```
+
+   A real non-Git workspace root receives a workspace-scoped Desk transport,
+   so the Supervisor can route work across its child repositories. Each
+   repository-targeted effect still qualifies the selected checkout; the root
+   is not treated as a Git repository.
 
    e.g. a long task that also asks for a heartbeat — the safety net that
    periodically wakes the Supervisor to check on a stalled team:
@@ -911,9 +919,21 @@ a Devin Lead's handling is never judged. A mixed room is judged per axis, never
 blocked by one family. Upgrading to this coverage turns existing supervision
 settings off until you re-save them in the Manager (Restore). The report route is not machine-readable on this host
 (`report-route-unverifiable` is disclosed, not a gate). Open cases and the
-queue are process-local: a restart does not replay missed turns; only the
-bounded metadata rings survive (`state/supervision-cases.json` and
-`state/supervision-deliveries.json`, ≤200 entries or 30 days, no bodies).
+queue are process-local. The bounded metadata rings survive
+(`state/supervision-cases.json` and `state/supervision-deliveries.json`, ≤200
+entries or 30 days, no bodies). A post-reload Lead correction can safely
+rehydrate one still-open case when a verified message from the report-route
+Supervisor names that exact case fingerprint. A configured route/default
+Supervisor remains authoritative. For default shadow observation without a
+configured Supervisor, the sender is accepted only when a fresh Lead snapshot
+names that exact agent as `paseo.parent-agent-id` and a fresh sender snapshot
+proves an active exact SLP Supervisor. The observer then uses the persisted
+`peerId` and `peerTurnId` to fetch the original host turn, passes it through the
+normal capture path, and requires the reconstructed fingerprint to match before
+assessment. Missing, inaccessible or mismatched history, a wrong sender/case
+or parent, an inactive or non-SLP-Supervisor parent, an expired case, or a case
+without an open finding remains unresolved. Replay is idempotent and does not
+duplicate a resolved assessment or delivery.
 A schema-1 file from an earlier version reads with every route off until the
 Human re-enables it — an upgrade never widens transmission or turns on
 delivery. Live end-to-end validation and model evaluation have not run; see

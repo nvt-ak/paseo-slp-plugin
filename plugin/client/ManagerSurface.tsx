@@ -887,14 +887,22 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         // mutated. The key is write-only: the card reports hasKey, never the
         // value.
         <View style={[styles.pageStack, sectionShown("jev")]}>
-        {pageHeader("jev", jev.dirty ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : undefined)}
+        {pageHeader("jev", jev.dirty
+          ? <Badge colors={colors} label="Unsaved changes" tone="draft" />
+          : jev.view?.enabled === true && jev.view.capabilities?.routing === true
+            ? <Badge colors={colors} label="Routing armed" tone="good" />
+            : <Badge colors={colors} label="Routing off" />)}
         <JevCard colors={colors} target={target} jev={jev} />
         <RoutingObservabilityCard colors={colors} activity={routingActivity} />
         </View>
       ) : null}
 
       {target ? <View style={[styles.pageStack, sectionShown("supervision")]}>
-        {pageHeader("supervision")}
+        {pageHeader("supervision", <View style={styles.chipRow}>
+          {supervision.dirty ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : null}
+          <Badge colors={colors} label={jev.view?.capabilities?.supervision === true ? "Monitoring on" : "Monitoring off"}
+            tone={jev.view?.capabilities?.supervision === true ? "good" : "neutral"} />
+        </View>)}
         <SupervisionCard colors={colors} target={target} jev={jev} supervision={supervision} navigation={navigation} />
       </View> : null}
 

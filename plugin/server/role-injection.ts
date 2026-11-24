@@ -346,16 +346,16 @@ export function createRoleInjection(deps: RoleInjectionDeps) {
      *  byte-for-byte the pre-P2-c result. The overlay itself is unchanged:
      *  a per-open grant only; all other fields return unchanged (the host
      *  rejects changes beyond env). */
-    sessionOpen(input: { request: SessionOpenRequest }) {
+    sessionOpen(input: { request: SessionOpenRequest }, configuredProvider = input.request.provider) {
       const request = input.request;
       const overlay = () => {
-        const owned = GRANT_PROVIDER_ID_RE.exec(request.provider);
+        const owned = GRANT_PROVIDER_ID_RE.exec(configuredProvider);
         if (owned === null) return;
         const family = owned[1] as FamilyId;
         let familyEnv: Record<string, string> = {};
         if (deps.familySessionEnv !== undefined && family === "omniroute") {
           const binding = deps.readActiveBinding();
-          if (binding === null) throw new Error(`SLP session cannot open for provider ${request.provider}: no active binding`);
+          if (binding === null) throw new Error(`SLP session cannot open for provider ${configuredProvider}: no active binding`);
           familyEnv = deps.familySessionEnv(family, binding.daemonHome) ?? {};
         }
         return {
@@ -368,7 +368,7 @@ export function createRoleInjection(deps: RoleInjectionDeps) {
         };
       };
       const seam = deps.deskBind;
-      if (seam === undefined || !request.provider.startsWith("slp-")) return overlay();
+      if (seam === undefined || !configuredProvider.startsWith("slp-")) return overlay();
       // P2-c — bind before the overlay (§5); fail-open belt: the seam never
       // rejects, and a belt catch keeps a seam bug from aborting the open.
       return (async () => {
@@ -376,7 +376,7 @@ export function createRoleInjection(deps: RoleInjectionDeps) {
           await seam({
             agentId: request.agentId,
             workspaceId: request.workspaceId,
-            provider: request.provider,
+            provider: configuredProvider,
             cwd: request.cwd,
             reason: request.reason,
             purpose: request.purpose,

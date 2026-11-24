@@ -42,10 +42,12 @@ export function placementFixture(t,{mode='off',count=1,registration='ready',budg
    labels:{...options.labels,'paseo.parent-agent-id':options.parent},currentModeId:options.config.modeId,
    thinkingOptionId:options.config.thinkingOptionId,features:Object.entries(options.config.featureValues??{}).map(([id,value])=>({id,value}))};
   snapshots.set(childId,snapshot);
-  const ledger=gitCommonDirOf(snapshot.cwd)===foreignCommonDir?foreignMembers:members;
-  if(registrationState!=='missing')ledger.push(memberRow(childId,{provider,at},{agentId:childId,role:currentRole,
-   createCwd:snapshot.cwd,workspaceId:id,...(registrationState==='unregistered'?{registeredAt:null}:{}),
-   ...(registrationState==='revoked'?{revokedAt:at,revokeReason:'fixture'}:{})}));
+  if(registrationState!=='missing'){
+   const ledger=gitCommonDirOf(snapshot.cwd)===foreignCommonDir?foreignMembers:members;
+   ledger.push(memberRow(childId,{provider,at},{agentId:childId,role:currentRole,
+    createCwd:snapshot.cwd,workspaceId:id,...(registrationState==='unregistered'?{registeredAt:null}:{}),
+    ...(registrationState==='revoked'?{revokedAt:at,revokeReason:'fixture'}:{})}));
+  }
   await afterCreate?.();return {id:childId};
  };
  const ref=id=>({id,refresh:async options=>{calls.push({kind:'refresh',id,options});

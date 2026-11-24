@@ -16,6 +16,7 @@ import type { CatalogModelValue, CatalogOptionValue } from "./contracts.ts";
 export interface ProviderSnapshotModelLike {
   id: string;
   label?: string;
+  description?: string;
   isSelectable?: boolean;
   thinkingOptions?: {
     id: string; label: string; description?: string;
@@ -66,6 +67,7 @@ export function snapshotEntryCatalog(entry: ProviderSnapshotEntryLike): {
       .map(model => ({
         id: model.id,
         label: model.label ?? model.id,
+        ...(model.description ? { description: model.description } : {}),
         ...(model.thinkingOptions ? { thinkingOptions: model.thinkingOptions } : {}),
         ...(model.defaultThinkingOptionId ? { defaultThinkingOptionId: model.defaultThinkingOptionId } : {}),
       })),

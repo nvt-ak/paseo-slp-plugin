@@ -49,7 +49,13 @@ test('OmniRoute model refresh authenticates, deduplicates and caches without exp
     fetchImpl: async (url, init) => {
       calls.push({ url, init });
       return new Response(JSON.stringify({ data: [
-        { id: 'z/model' }, { id: 'a/model', name: 'A Model' }, { id: 'a/model', name: 'A Model' },
+        { id: 'z/model', display_name: 'Z Model', effort_tiers: ['medium'] },
+        { id: 'a/model', name: 'Legacy name', display_name: 'A Model',
+          description: 'General implementation and debugging capability',
+          capabilities: { thinking: true, effort_tiers: ['low', 'high'] } },
+        { id: 'a/model', name: 'Legacy name', display_name: 'A Model',
+          description: 'General implementation and debugging capability',
+          capabilities: { thinking: true, effort_tiers: ['low', 'high'] } },
       ] }), { status: 200, headers: { 'content-type': 'application/json' } });
     },
   });
@@ -64,10 +70,16 @@ test('OmniRoute model refresh authenticates, deduplicates and caches without exp
   assert.equal(calls[0].url, 'https://omniroute.ai/v1/models');
   assert.equal(calls[0].init.headers.Authorization, `Bearer ${secret}`);
   assert.deepEqual(refreshed.omniRoute.models, [
-    { id: 'a/model', label: 'A Model' }, { id: 'z/model', label: 'z/model' },
+    { id: 'a/model', label: 'A Model', description: 'General implementation and debugging capability',
+      thinkingOptions: [{ id: 'low', label: 'low' }, { id: 'high', label: 'high' }] },
+    { id: 'z/model', label: 'Z Model', thinkingOptions: [{ id: 'medium', label: 'medium' }] },
   ]);
   assert.deepEqual(service.catalogModels(home), {
-    models: [{ id: 'a/model', label: 'A Model' }, { id: 'z/model', label: 'z/model' }],
+    models: [
+      { id: 'a/model', label: 'A Model', description: 'General implementation and debugging capability',
+        thinkingOptions: [{ id: 'low', label: 'low' }, { id: 'high', label: 'high' }] },
+      { id: 'z/model', label: 'Z Model', thinkingOptions: [{ id: 'medium', label: 'medium' }] },
+    ],
     error: null,
   });
   assert.equal(refreshed.latencyMs, 7);

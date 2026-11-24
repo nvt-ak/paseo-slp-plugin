@@ -327,6 +327,39 @@ export interface EffectiveView {
   metadataProviders: unknown[];
 }
 
+/** Paseo 0.17 renamed persisted profile `featureValues` to `options` while
+ * keeping `featureValues` on the SDK compatibility wire. Normalize both
+ * representations to the legacy logical field for comparisons only. When
+ * both exist, `options` wins per the host migration merge. Empty records are
+ * equivalent to omission because 0.17 may drop them while persisting. */
+export function profileCompatibilityValue(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const profile = Object.fromEntries(Object.entries(value).filter(([, child]) => child !== undefined));
+  const featureValues = getKey(profile, "featureValues");
+  const options = getKey(profile, "options");
+  if (options.present && isRecord(options.value)) {
+    const merged = {
+      ...(featureValues.present && isRecord(featureValues.value) ? featureValues.value : {}),
+      ...options.value,
+    };
+    delete profile.options;
+    if (Object.keys(merged).length === 0) delete profile.featureValues;
+    else profile.featureValues = merged;
+  } else if (featureValues.present && isRecord(featureValues.value)
+    && Object.keys(featureValues.value).length === 0) {
+    delete profile.featureValues;
+  }
+  return profile;
+}
+
+export function profileValuesEquivalent(a: unknown, b: unknown): boolean {
+  return canonicalEqual(profileCompatibilityValue(a), profileCompatibilityValue(b));
+}
+
+export function profileArraysEquivalent(a: unknown[], b: unknown[]): boolean {
+  return a.length === b.length && a.every((value, index) => profileValuesEquivalent(value, b[index]));
+}
+
 export function effectiveView(config: unknown): EffectiveView {
   const enabled = getPath(config, ["mcp", "enabled"]);
   const inject = getPath(config, ["mcp", "injectIntoAgents"]);
@@ -339,7 +372,10 @@ export function effectiveView(config: unknown): EffectiveView {
     providers: isRecord(providers.value) ? providers.value : {},
     agentProfiles: {
       present: profiles.present,
-      value: Array.isArray(profiles.value) ? profiles.value : [],
+      // The daemon's in-process schema may retain optional keys as
+      // `undefined`; config.json and plugin IPC cannot represent them. Keep
+      // snapshots and hashes on the observable JSON shape.
+      value: Array.isArray(profiles.value) ? profiles.value.map(profileCompatibilityValue) : [],
     },
     metadataProviders: Array.isArray(metadata.value) ? metadata.value : [],
   };
@@ -391,7 +427,7 @@ export function assertRawLiveAgreement(
   }
   const rawProfiles = profilesArray(rawJson);
   // Absent ≡ empty (§7): presence alone never counts as divergence.
-  if (!canonicalEqual(rawProfiles.value, effective.agentProfiles.value)) {
+  if (!profileArraysEquivalent(rawProfiles.value, effective.agentProfiles.value)) {
     divergent.push("daemon.agentProfiles");
   }
   if (options.includeMetadataGeneration) {
