@@ -179,7 +179,7 @@ test('Manager starts at Overview, exposes conflicts, keeps drafts across section
 async function managerRig(t, extra = {}, adapters = {}, tree = false) {
   const mod = await loadHooks(t), reads = deferredRpc(), calls = [];
   mod.primitiveState.tree = tree;
-  mod.paseoState.current = { agents: { list: async () => ({ entries: [] }) }, rpc: (contract, input) => {
+  mod.paseoState.current = { agents: { list: async () => ({ entries: adapters.agents ? await adapters.agents() : [] }) }, rpc: (contract, input) => {
     calls.push({ name: contract.name, input });
     if (adapters[contract.name]) return adapters[contract.name](input);
     if (contract.name === 'local-target') return Promise.resolve({ daemonHome: '/a' });
@@ -384,8 +384,30 @@ test('stored OmniRoute key stays visibly inactive until the default endpoint is 
   assert.equal(save.props.disabled, false);
 });
 
+test('Custom settings read failure stays explicit and Retry issues a fresh read', async t => {
+  const omniReads = deferredRpc();
+  const rig = await managerRig(t, { params: { section: 'omniroute' } }, {
+    'get-omniroute': input => omniReads.rpc(input),
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  await act(async () => omniReads.calls[0].reject(new Error('custom settings unavailable')));
+
+  const card = rig.renderer.root.findAll(node => node.type.name === 'OmniRouteCard')[0];
+  const copy = () => card.findAll(node => node.type === 'Text').flatMap(node => node.children).join(' ');
+  assert.match(copy(), /Custom settings unavailable/);
+  const retry = card.findAll(node => node.props.label === 'Retry Custom settings')[0];
+  await act(async () => retry.props.onPress());
+  assert.equal(omniReads.calls.length, 2);
+
+  await act(async () => omniReads.calls[1].resolve({ schemaVersion: 1, omniRoute: {
+    configured: false, baseUrl: 'http://localhost:20128/v1', models: [],
+    hasKey: false, keyPermissionsOk: null, sha256: null, error: null,
+  } }));
+  assert.match(copy(), /Complete the connection/);
+});
+
 test('every provider family keeps the catalog model picker when discovery returns no models', async t => {
-  const rig = await managerRig(t, { params: { section: 'profiles' } }, {
+  const rig = await managerRig(t, { params: { section: 'profiles' }, layout: { compact: false, platform: 'web' } }, {
     catalog: async () => ({ schemaVersion: 1, models: [], modes: [], features: [], error: null }),
   }, true);
   await act(async () => rig.reads.calls[0].resolve(runtime()));
@@ -414,7 +436,7 @@ test('wide Manager uses a compact navigation rail, host context and a header for
   assert.equal(context.props.home, '/a');
   const headers = rig.renderer.root.findAll(node => node.type.name === 'PageHeader');
   assert.deepEqual(headers.map(node => node.props.title),
-    ['Overview', 'Profiles', 'Peer pool', 'Custom', 'Language', 'Routing / Jev', 'Supervision', 'Maintenance']);
+    ['Overview', 'Worktrees', 'Profiles', 'Peer pool', 'Custom', 'Language', 'Routing / Jev', 'Supervision', 'Maintenance']);
   assert.deepEqual(rig.renderer.root.findAll(node => node.type === 'Pressable'
     && typeof node.props.accessibilityLabel === 'string'
     && /^Open (Profiles|Peer pool|Routing \/ Jev):/.test(node.props.accessibilityLabel)).map(node => node.props.accessibilityLabel), [
@@ -450,7 +472,7 @@ test('Profiles family changes clear foreign settings and Save sends only the dis
   const saves = deferredRpc();
   const choice = { family: 'codex', model: 'codex-model', modeId: 'full-access',
     thinkingOptionId: 'high', featureValues: { auto_accept: true } };
-  const rig = await managerRig(t, { params: { section: 'profiles' } }, {
+  const rig = await managerRig(t, { params: { section: 'profiles' }, layout: { compact: false, platform: 'web' } }, {
     'get-role-routing': async () => ({ routing: { schemaVersion: 1, supervisor: choice, lead: choice } }),
     'set-role-routing': input => saves.rpc(input),
     catalog: async input => ({ schemaVersion: 1,
@@ -463,6 +485,9 @@ test('Profiles family changes clear foreign settings and Save sends only the dis
   await act(async () => rig.reads.calls[0].resolve(runtime({ embeddedCandidateSha256: A })));
   assert.equal(control(rig, 'Save profiles').props.disabled, true, 'unchanged saved choices need no write');
   const card = () => rig.renderer.root.findAll(node => node.type.name === 'RoutingCard')[0];
+  for (const advanced of card().findAll(node => node.type.name === 'Collapse' && node.props.title === 'Advanced settings')) {
+    await act(async () => advanced.props.onToggle(true));
+  }
   const family = card().findAll(node => node.type.name === 'ChipSelect'
     && node.props.options.some(option => option.value === 'pi'))[0];
   await act(async () => family.props.onChange('pi'));
@@ -572,7 +597,7 @@ for (const failure of ['save-error', 'target-switch', 'candidate-change', 'statu
 test('normal sections stay free of runtime setup and never save or bind on navigation', async t => {
   const rig = await managerRig(t, {}, {}, true);
   await act(async () => rig.reads.calls[0].resolve(runtime()));
-  const setup = () => rig.renderer.root.findAll(node => node.props.title === 'Runtime setup')[0];
+  const setup = () => rig.renderer.root.findByProps({ accessibilityLabel: 'Runtime setup' });
   for (const section of ['overview', 'profiles', 'pool', 'language', 'jev', 'supervision']) {
     await act(async () => rig.renderer.root.findByType('SettingsSelect').props.onValueChange(section));
     assert.equal(visible(setup()), false);
@@ -805,7 +830,7 @@ test('cold Profiles keeps catalog-ready controls visible while only feature meta
   const features = deferredRpc();
   const metadata = { schemaVersion: 1, models: [{ id: 'known-model', label: 'Known model', thinkingOptions: [{ id: 'high', label: 'high' }] }],
     modes: [{ id: 'full-access', label: 'Full access' }], features: [], error: null };
-  const rig = await managerRig(t, { params: { section: 'profiles' } }, {
+  const rig = await managerRig(t, { params: { section: 'profiles' }, layout: { compact: false, platform: 'web' } }, {
     'get-role-routing': async () => ({ routing: { schemaVersion: 1, supervisor: { family: 'codex', model: 'known-model', modeId: 'full-access', thinkingOptionId: 'high' }, lead: { family: 'codex', model: 'known-model' } } }),
     catalog: input => input.model ? features.rpc(input) : Promise.resolve(metadata),
   }, true);
@@ -814,18 +839,176 @@ test('cold Profiles keeps catalog-ready controls visible while only feature meta
   const card = rig.renderer.root.findAll(node => node.type.name === 'RoutingCard')[0];
   assert.equal(card.findAll(node => node.type.name === 'OptionPicker' && node.props.label === 'Model').length, 2,
     'Model choices already read must not be hidden behind slower feature metadata');
+  assert.equal(card.findAll(node => node.type.name === 'Card').length, 0, 'role workbenches are not nested cards');
+  assert.equal(card.findAll(node => node.type === 'View' && node.props.accessibilityLabel === 'Supervisor profile editor').length, 1);
+  assert.equal(card.findAll(node => node.type === 'View' && node.props.accessibilityLabel === 'Lead profile editor').length, 1);
+  const advanced = card.findAll(node => node.type.name === 'Collapse' && node.props.title === 'Advanced settings');
+  assert.equal(advanced.length, 2);
+  assert.equal(card.findAll(node => node.type.name === 'SwitchRow').length, 0, 'advanced controls start disclosed only on demand');
+  for (const section of advanced) await act(async () => section.props.onToggle(true));
   assert.ok(card.findAll(node => node.type.name === 'ChipSelect').some(node => node.props.options.some(option => option.label === 'Full access')));
   assert.ok(card.findAll(node => node.type.name === 'ChipSelect').some(node => node.props.options.some(option => option.value === 'high')));
   assert.equal(card.findAll(node => node.type.name === 'Field' && node.props.label === 'Feature values (JSON)').length, 0);
   assert.equal(control(rig, 'Save profiles').props.disabled, true);
-  const grid = card.findAll(node => node.props.style?.flexWrap === 'wrap' && node.props.style?.gap === 18)[0];
-  assert.ok(grid, 'responsive grid exists before all metadata completes');
-  assert.equal(grid.props.onLayout, undefined, 'no second render changes column layout after measuring');
-  const firstGridStyle = JSON.stringify(grid.props.style);
+  const comparison = card.findByProps({ accessibilityLabel: 'Role profile comparison' });
+  assert.equal(comparison.findAll(node => node.type === 'Text' && node.children.includes('Supervisor')).length, 1);
+  assert.equal(comparison.findAll(node => node.type === 'Text' && node.children.includes('Lead')).length, 1);
+  const workbench = card.findAll(node => node.type === 'View' && node.props.accessibilityLabel?.endsWith('profile editor'))[0];
+  assert.equal(workbench.props.onLayout, undefined, 'layout does not depend on an async measurement pass');
   assert.ok(!JSON.stringify(rig.renderer.toJSON()).includes('Loading profile options'));
   await act(async () => { for (const call of features.calls) call.resolve({ ...metadata, features: [{ id: 'flag', label: 'Ready feature', type: 'toggle', value: false }] }); });
   assert.equal(card.findAll(node => node.type.name === 'SwitchRow' && node.props.title === 'Ready feature').length, 2);
-  assert.equal(JSON.stringify(grid.props.style), firstGridStyle, 'read completion does not change column geometry');
+});
+
+test('compact Profiles switches one borderless role workbench without losing the other draft', async t => {
+  const metadata = { schemaVersion: 1, models: [{ id: 'known-model', label: 'Known model', thinkingOptions: [] }], modes: [], features: [], error: null };
+  const rig = await managerRig(t, { params: { section: 'profiles' } }, {
+    'get-role-routing': async () => ({ routing: { schemaVersion: 1, supervisor: { family: 'codex', model: 'known-model' }, lead: { family: 'codex', model: 'known-model' } } }),
+    catalog: async () => metadata,
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  const card = rig.renderer.root.findAll(node => node.type.name === 'RoutingCard')[0];
+  assert.equal(card.props.compact, true);
+  assert.equal(card.findAll(node => node.type === 'View' && node.props.accessibilityLabel === 'Supervisor profile editor').length, 1);
+  assert.equal(card.findAll(node => node.type === 'View' && node.props.accessibilityLabel === 'Lead profile editor').length, 0);
+  assert.equal(card.findAll(node => node.type.name === 'OptionPicker' && node.props.label === 'Model').length, 1);
+  assert.equal(card.findAll(node => node.type.name === 'Card').length, 0);
+  assert.equal(card.findAll(node => node.type.name === 'Field' && node.props.label === 'Feature values (JSON)').length, 0);
+
+  await act(async () => rig.routing().setField('supervisor', 'model')('supervisor-draft'));
+  const switcher = card.findAll(node => node.type.name === 'ChipSelect'
+    && node.props.options.map(option => option.label).join(',') === 'Supervisor,Lead')[0];
+  await act(async () => switcher.props.onChange('lead'));
+  assert.equal(card.findAll(node => node.type === 'View' && node.props.accessibilityLabel === 'Supervisor profile editor').length, 0);
+  assert.equal(card.findAll(node => node.type === 'View' && node.props.accessibilityLabel === 'Lead profile editor').length, 1);
+  assert.equal(rig.routing().form.supervisor.model, 'supervisor-draft');
+});
+
+test('Routing / Jev and Supervision use responsive borderless workbenches with formatted evidence times', async t => {
+  const processStartedAt = '2026-11-25T15:26:15.154Z';
+  const leads = Array.from({ length: 12 }, (_, index) => ({
+    agent: {
+      id: `lead-${index}`, provider: 'slp-codex-lead', status: 'idle', title: `Lead ${index + 1}`,
+      workspaceId: `workspace-${index}`, archivedAt: null,
+    },
+    project: { projectName: 'paseo-slp', workspaceName: 'main' },
+  }));
+  const rig = await managerRig(t, {
+    params: { section: 'jev' },
+    layout: { compact: false, platform: 'web' },
+  }, {
+    agents: async () => leads,
+    'get-jev': async () => ({ jev: {
+      configured: true, enabled: true, capabilities: { routing: true, supervision: true },
+      provider: { kind: 'openrouter', model: 'typesafe/jev-1.13', baseUrl: 'https://openrouter.ai' },
+      hasKey: true, keyPermissionsOk: true, sha256: A, error: null,
+    } }),
+    'get-routing-observations': async () => ({
+      schemaVersion: 1, scope: 'current-plugin-process', processStartedAt, observations: [],
+    }),
+    'get-supervision': async () => ({
+      schemaVersion: 2, config: null, sha256: A, migration: null, observations: [], gates: {},
+      diagnostics: { droppedEvents: 0, reasons: [] }, unverified: [], error: null,
+    }),
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+
+  const jev = rig.renderer.root.findAll(node => node.type.name === 'JevCard')[0];
+  const evidence = rig.renderer.root.findAll(node => node.type.name === 'RoutingObservabilityCard')[0];
+  const supervision = rig.renderer.root.findAll(node => node.type.name === 'SupervisionCard')[0];
+  assert.equal(jev.props.compact, false);
+  assert.equal(supervision.props.compact, false);
+  assert.equal(jev.findAll(node => node.type.name === 'Card').length, 0);
+  assert.equal(evidence.findAll(node => node.type.name === 'Card').length, 0);
+  assert.equal(supervision.findAll(node => node.type.name === 'Card').length, 0);
+  const copy = rig.renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children);
+  for (const label of ['Decision path', 'Configure routing', 'Saved connection', 'Routing evidence', 'Monitoring policy', 'Recent findings']) {
+    assert.ok(copy.includes(label), `${label} remains directly scannable`);
+  }
+  assert.ok(copy.includes(rig.mod.formatTimestamp(processStartedAt)));
+  assert.ok(!copy.includes(processStartedAt));
+  for (const title of ['Advanced', 'What is sent and what it costs', 'Technical details']) {
+    const disclosure = supervision.findAll(node => node.type.name === 'Collapse' && node.props.title === title)[0];
+    assert.equal(disclosure.props.appearance, 'inline');
+  }
+  const leadList = supervision.findByProps({ accessibilityLabel: 'Active SLP Leads' });
+  assert.equal(leadList.type.displayName, 'ScrollView');
+  assert.ok(copy.includes('Which Leads · 12'));
+
+  await rig.update({ layout: { compact: true, platform: 'web' } });
+  assert.equal(rig.renderer.root.findAll(node => node.type.name === 'JevCard')[0].props.compact, true);
+  assert.equal(rig.renderer.root.findAll(node => node.type.name === 'SupervisionCard')[0].props.compact, true);
+  assert.equal(rig.renderer.root.findAll(node => node.props.accessibilityLabel === 'Active SLP Leads').length, 0,
+    'compact layout avoids a nested scroll region');
+});
+
+test('Maintenance separates runtime evidence from guarded controls without nested cards', async t => {
+  const rig = await managerRig(t, {
+    params: { section: 'maintenance' },
+    layout: { compact: false, platform: 'web' },
+  }, {}, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime({ verifiedAt: '2026-11-25T15:26:15.154Z' })));
+
+  const controls = rig.renderer.root.findByProps({ accessibilityLabel: 'Runtime setup' });
+  const identity = rig.renderer.root.findAll(node => node.type.name === 'RuntimeIdentity' && node.props.appearance === 'open')[0];
+  assert.ok(identity);
+  assert.equal(controls.findAll(node => node.type.name === 'Card').length, 0);
+  assert.equal(identity.findAll(node => node.type.name === 'Card').length, 0);
+  const copy = rig.renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children);
+  for (const label of ['Runtime active', 'Runtime & binding', 'Guarded runtime controls']) assert.ok(copy.includes(label));
+  for (const title of ['Advanced', 'Maintenance']) {
+    const disclosure = controls.findAll(node => node.type.name === 'Collapse' && node.props.title === title)[0];
+    assert.equal(disclosure.props.appearance, 'inline');
+  }
+  assert.equal(control(rig, 'Update SLP runtime').props.disabled, true, 'authority confirmations still gate mutations');
+  for (const title of ['Exclusive configuration window', 'Daemon home confirmed']) {
+    await act(async () => controls.findAll(node => node.props.title === title && typeof node.props.onToggle === 'function')[0].props.onToggle(true));
+  }
+  assert.equal(control(rig, 'Update SLP runtime').props.disabled, false);
+});
+
+test('Worktrees filters the host inventory, opens workspaces and guards archive by lifecycle', async t => {
+  const mod = await loadHooks(t); mod.primitiveState.tree = true;
+  const opened = [], archived = [];
+  const ref = id => ({ kind: 'workspace', key: `host-a:${id}`, hostId: 'host-a', id });
+  const snapshot = (id, status, over = {}) => ({
+    ref: ref(id), hostId: 'host-a', project: { kind: 'project', key: 'host-a:project', hostId: 'host-a', id: 'project' },
+    pinnedAt: null, labels: [], background: false, branch: `feature/${id}`, createdAt: '2026-11-25T10:00:00Z',
+    lastPromptAt: null, parentAgent: null, indicator: status, indicatorLabel: null, id, projectId: 'project',
+    projectDisplayName: 'Paseo SLP', projectRootPath: '/repo', directory: `/repo/.paseo/worktrees/${id}`,
+    projectKind: 'git', kind: 'worktree', name: id, title: null, status, statusEnteredAt: null,
+    archivingAt: null, diffStat: { additions: 3, deletions: 1 }, ...over,
+  });
+  const snapshots = [snapshot('active-lane', 'running'), snapshot('settled-lane', 'done')];
+  mod.paseoState.current = {
+    workspaces: {
+      snapshots,
+      current: id => snapshots.find(item => item.id === id),
+      ref: workspaceRef => ({ archive: async () => { archived.push(workspaceRef.id); return { error: null }; } }),
+    },
+  };
+  const renderer = await render(t, mod.WorktreesCard, { colors, compact: false, hostId: 'host-a',
+    navigation: { supportsFocusHost: true, openWorkspace: input => opened.push(input) } });
+  const text = () => JSON.stringify(renderer.toJSON());
+  const copy = () => renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children).join('');
+  assert.match(copy(), /2 worktrees in active inventory/);
+  assert.match(copy(), /Paseo SLP.*feature\/active-lane.*active-lane/);
+  assert.equal(renderer.root.findAll(node => node.props.label === 'Archive')[0].props.disabled, true);
+
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open worktree settled-lane' }).props.onPress());
+  assert.deepEqual(opened, [{ workspaceId: 'settled-lane', serverId: 'host-a', focusHost: true }]);
+  const archive = renderer.root.findAll(node => node.props.label === 'Archive' && node.props.disabled === false)[0];
+  await act(async () => archive.props.onPress());
+  assert.ok(renderer.root.findAll(node => node.type === 'Modal').length === 1);
+  await act(async () => renderer.root.findAll(node => node.props.label === 'Archive worktree')[0].props.onPress());
+  assert.deepEqual(archived, ['settled-lane']);
+
+  const search = renderer.root.findByProps({ accessibilityLabel: 'Search worktrees' });
+  await act(async () => search.props.onChangeText('no-match'));
+  assert.doesNotMatch(text(), /active-lane|settled-lane/);
+  await act(async () => search.props.onChangeText('active-lane'));
+  assert.match(text(), /active-lane/);
+  assert.doesNotMatch(text(), /settled-lane/);
 });
 
 
@@ -854,8 +1037,13 @@ test('Profiles frame is already mounted before local target and initial status r
   await act(async () => local.calls[0].resolve({ daemonHome: '/a' }));
   await act(async () => rig.reads.calls[0].resolve(runtime()));
   await act(async () => routing.calls[0].resolve({ routing: { schemaVersion: 1, supervisor: { family: 'codex', model: 'stored-model', modeId: 'stored-mode', thinkingOptionId: 'stored-thinking' }, lead: { family: 'codex' } } }));
-  const values = card().findAll(node => node.type.name === 'PendingProfileValue').map(node => node.props.value);
-  assert.ok(values.includes('stored-model') && values.includes('stored-mode') && values.includes('stored-thinking'));
+  let values = card().findAll(node => node.type.name === 'PendingProfileValue').map(node => node.props.value);
+  assert.ok(values.includes('stored-model'));
+  assert.ok(!values.includes('stored-mode') && !values.includes('stored-thinking'), 'advanced pending values stay collapsed');
+  const advanced = card().findAll(node => node.type.name === 'Collapse' && node.props.title === 'Advanced settings')[0];
+  await act(async () => advanced.props.onToggle(true));
+  values = card().findAll(node => node.type.name === 'PendingProfileValue').map(node => node.props.value);
+  assert.ok(values.includes('stored-mode') && values.includes('stored-thinking'));
   assert.equal(control(rig, 'Save profiles').props.disabled, true);
   assert.ok(card());
 });

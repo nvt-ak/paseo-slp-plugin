@@ -7,7 +7,8 @@ import type {
   TargetValue,
 } from "../../shared/contracts.ts";
 import type { Colors } from "../ui-kit.tsx";
-import { Badge, Button, Card, KV, styles } from "../ui-kit.tsx";
+import { formatTimestamp, timestampAccessibilityLabel } from "../format-timestamp.ts";
+import { Badge, Button, KV, styles } from "../ui-kit.tsx";
 
 export function useRoutingObservability({ target, targetKey, callGet }: {
   target: TargetValue | null;
@@ -46,23 +47,29 @@ export function RoutingObservabilityCard({ colors, activity }: {
   activity: RoutingObservabilityState;
 }) {
   const rows = activity.data?.observations ?? [];
-  return <Card colors={colors} title="Routing activity"
-    subtitle="Redacted activity from the current plugin process. It resets on plugin or daemon restart; slp_operation_get remains the durable evidence source."
-    trailing={<Button colors={colors} label="Refresh" disabled={!activity.loaded && !activity.error} onPress={() => { void activity.refresh(); }} />}>
+  return <View style={[styles.routingEvidenceSurface, { borderTopColor: colors.border, borderBottomColor: colors.border }]}>
+    <View style={styles.routingEvidenceHead}>
+      <View style={styles.customSectionHeading}>
+        <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Routing evidence</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Redacted activity from the current plugin process. It resets on plugin or daemon restart; slp_operation_get remains the durable evidence source.</Text>
+      </View>
+      <Button colors={colors} label="Refresh" disabled={!activity.loaded && !activity.error} onPress={() => { void activity.refresh(); }} />
+    </View>
     {activity.error ? <View style={{ gap: 8 }}>
       <Badge colors={colors} label="Activity read unavailable" tone="bad" />
       <Text selectable style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{activity.error}</Text>
     </View> : null}
     {!activity.error && activity.data ? <>
-      <KV colors={colors} label="Process observation started" value={activity.data.processStartedAt} />
-      {rows.length === 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No automatic Peer routing has been observed in this plugin process.</Text> : null}
+      <KV colors={colors} label="Process observation started" value={formatTimestamp(activity.data.processStartedAt)}
+        valueAccessibilityLabel={timestampAccessibilityLabel("Process observation started", activity.data.processStartedAt)} />
+      {rows.length === 0 ? <View style={[styles.routingEvidenceEmpty, { backgroundColor: colors.surface1 }]}><Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No automatic Peer routing has been observed in this plugin process.</Text></View> : null}
       {rows.map(row => <View key={`${row.requestId}:${row.startedAt}`}
-        style={{ gap: 6, padding: 12, borderWidth: 1, borderRadius: 10, borderColor: colors.border, backgroundColor: colors.surface2 }}>
+        style={[styles.routingEvidenceRow, { borderTopColor: colors.border }]}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
           <Badge colors={colors} label={routingObservationLabel(row)} tone={tone(row)} />
           <Text selectable style={[styles.mono, styles.mutedSmall, { color: colors.foreground }]}>{row.requestId}</Text>
         </View>
-        <KV colors={colors} label="Observed" value={row.updatedAt} />
+        <KV colors={colors} label="Observed" value={formatTimestamp(row.updatedAt)} valueAccessibilityLabel={timestampAccessibilityLabel("Observed", row.updatedAt)} />
         <KV colors={colors} label="Mode / source" value={`${row.mode} / ${row.origin ?? "not selected"}`} />
         <KV colors={colors} label="Route" value={row.optionId ?? "No option selected"} />
         {row.thinkingOptionId ? <KV colors={colors} label="Thinking option" value={row.thinkingOptionId} /> : null}
@@ -70,5 +77,5 @@ export function RoutingObservabilityCard({ colors, activity }: {
         {row.code ? <KV colors={colors} label="Diagnostic code" value={row.code} /> : null}
       </View>)}
     </> : !activity.error ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Loading routing activity…</Text> : null}
-  </Card>;
+  </View>;
 }

@@ -19,7 +19,7 @@ import type {
 } from "../../shared/contracts.ts";
 import { errorMessage } from "../manager-state.ts";
 import type { Colors } from "../ui-kit.tsx";
-import { Badge, Button, Card, ChipSelect, Field, styles, SummaryTile, SwitchRow } from "../ui-kit.tsx";
+import { Badge, Button, ChipSelect, Field, styles, SwitchRow } from "../ui-kit.tsx";
 
 // Jev provider kinds — the same pin/defaults plugin/server/runtime/cli/jev.ts enforces
 // daemon-side. Changing kind resets model/baseUrl to the kind's defaults.
@@ -305,19 +305,16 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
 
 export type JevCardState = ReturnType<typeof useJevCard>;
 
-export function JevCard({ colors, target, jev }: {
+export function JevCard({ colors, compact, target, jev }: {
   colors: Colors;
+  compact: boolean;
   target: TargetValue | null;
   jev: JevCardState;
 }) {
   const savedKind = jev.view?.provider?.kind ?? jev.kind;
   const keyOptional = savedKind === "custom";
   return (
-    <Card
-      colors={colors}
-      title="Decision engine"
-      subtitle="Configure the model that evaluates bounded routing choices. Armed routing fails closed when Jev is unavailable."
-    >
+    <View style={styles.jevSurface}>
       {// Mockup recovery finding — the three load states are distinct:
        // loading notice, an error branch with Retry, and the loaded
        // settings. A failed load never paints as eternal "loading…".
@@ -344,84 +341,50 @@ export function JevCard({ colors, target, jev }: {
             </Text>
             {jev.loadError ? <Button colors={colors} label="Retry" onPress={() => jev.retryLoad()} /> : null}
           </View> : null}
-          <View style={styles.summaryGrid}>
-            <SummaryTile
-              colors={colors}
-              label="Jev"
-              value={!jev.view.configured ? "Not configured" : jev.view.enabled === true ? "Enabled" : "Disabled"}
-              tone={!jev.view.configured ? "warning" : jev.view.enabled === true ? "good" : "neutral"}
-            />
-            <SummaryTile
-              colors={colors}
-              label="Routing"
-              value={jev.view.enabled === true && jev.view.capabilities?.routing === true ? "Armed" : "Off"}
-              tone={jev.view.enabled === true && jev.view.capabilities?.routing === true ? "good" : "neutral"}
-            />
-            <SummaryTile
-              colors={colors}
-              label="Credential"
-              value={jev.view.hasKey ? jev.view.keyPermissionsOk === false ? "Fix permissions" : "Stored" : keyOptional ? "Optional" : "Missing"}
-              tone={jev.view.keyPermissionsOk === false || (!keyOptional && !jev.view.hasKey) ? "warning" : jev.view.hasKey ? "good" : "neutral"}
-            />
-            <SummaryTile
-              colors={colors}
-              label="Last test"
-              value={jev.test === null ? "Not run" : jev.test.ok ? "Connected" : "Failed"}
-              tone={jev.test === null ? "neutral" : jev.test.ok ? "good" : "bad"}
-            />
-          </View>
-          {// Saved provider strip — the SAVED provider/model/baseUrl
-           // stays visible above the unsaved settings so a dirty draft
-           // never looks like the live config (mockup finding 1).
-          }
-          <View style={[styles.savedProvider, { borderLeftColor: colors.accent, backgroundColor: colors.surface2 }]}>
-            <Text style={[styles.eyebrow, { color: colors.foregroundMuted }]}>Saved provider</Text>
-            <View style={[styles.cardHeadRow, { justifyContent: "space-between" }]}>
-              <Text style={[styles.checkTitle, { color: colors.foreground }]}>
-                {jev.view.provider ? JEV_KIND_LABEL[jev.view.provider.kind] : "Not configured"}
+          <View style={[styles.jevStatusBar, { backgroundColor: colors.surface1 }]} accessibilityLiveRegion="polite">
+            <View style={styles.jevStatusCopy}>
+              <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Decision path</Text>
+              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
+                {jev.view.enabled === true && jev.view.capabilities?.routing === true
+                  ? "Bounded routing is armed and will fail closed when Jev is unavailable."
+                  : !jev.view.configured
+                    ? "Save a provider before bounded routing can be armed."
+                    : "The saved provider is available, but bounded routing is not armed."}
               </Text>
-              {jev.view.configured ? (
-                <Badge
-                  colors={colors}
-                  label={jev.view.enabled === true ? "Configured · enabled" : "Configured · disabled"}
-                  tone="good"
-                />
-              ) : null}
             </View>
-            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-              {jev.view.provider
-                ? `${jev.view.provider.model} · ${jev.view.provider.baseUrl} · ${jev.view.hasKey
-                    ? jev.view.keyPermissionsOk === false
-                      ? "Key stored — file permissions too open (chmod 600)"
-                      : "Key stored"
-                    : "No key stored"}`
-                : "No saved settings — Apply writes the first configuration."}
-            </Text>
-            {jev.view.error ? (
-              <Text style={[styles.mutedSmall, { color: colors.statusDanger }]}>config error: {jev.view.error}</Text>
-            ) : null}
+            <View style={styles.chipRow}>
+              <Badge colors={colors} label={!jev.view.configured ? "Jev not configured" : jev.view.enabled === true ? "Jev enabled" : "Jev disabled"}
+                tone={!jev.view.configured ? "draft" : jev.view.enabled === true ? "good" : "neutral"} />
+              <Badge colors={colors} label={jev.view.enabled === true && jev.view.capabilities?.routing === true ? "Routing armed" : "Routing off"}
+                tone={jev.view.enabled === true && jev.view.capabilities?.routing === true ? "good" : "neutral"} />
+              <Badge colors={colors} label={jev.view.hasKey ? jev.view.keyPermissionsOk === false ? "Key permissions" : "Credential stored" : keyOptional ? "Credential optional" : "Credential missing"}
+                tone={jev.view.keyPermissionsOk === false || (!keyOptional && !jev.view.hasKey) ? "draft" : jev.view.hasKey ? "good" : "neutral"} />
+            </View>
           </View>
-          <View style={[styles.cardHeadRow, { justifyContent: "space-between" }]}>
-            <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-              {jev.dirty ? "Unsaved connection settings" : "Connection settings"}
-            </Text>
-            {jev.dirty ? <Badge colors={colors} label="Apply before key actions" tone="draft" /> : null}
-          </View>
-          <Text style={[styles.fieldLabel, { color: colors.foregroundMuted }]}>Provider</Text>
-          <ChipSelect<"openrouter" | "typesafe" | "custom">
-            colors={colors}
-            value={jev.kind}
-            options={[
-              { label: "OpenRouter", value: "openrouter" },
-              { label: "TypeSafe (first-party)", value: "typesafe" },
-              { label: "Custom / LM Studio", value: "custom" },
-            ]}
-            disabled={!jev.fresh || !target || jev.busy}
-            onChange={next => {
-              jev.setKind(next);
-            }}
-          />
-          <View style={styles.field}>
+          <View style={[styles.jevWorkbenchGrid, compact && styles.jevWorkbenchGridCompact]}>
+          <View style={[styles.jevControlRail, compact && styles.jevControlRailCompact, { backgroundColor: colors.surface1 }]}>
+            <View style={styles.customSectionHeading}>
+              <View style={[styles.cardHeadRow, { justifyContent: "space-between" }]}>
+                <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Configure routing</Text>
+                {jev.dirty ? <Badge colors={colors} label="Unsaved draft" tone="draft" /> : null}
+              </View>
+              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Provider changes stay as a draft until you apply them.</Text>
+            </View>
+            <View style={styles.field}>
+              <Text style={[styles.fieldLabel, { color: colors.foregroundMuted }]}>Provider</Text>
+              <ChipSelect<"openrouter" | "typesafe" | "custom">
+                colors={colors}
+                value={jev.kind}
+                options={[
+                  { label: "OpenRouter", value: "openrouter" },
+                  { label: "TypeSafe (first-party)", value: "typesafe" },
+                  { label: "Custom / LM Studio", value: "custom" },
+                ]}
+                disabled={!jev.fresh || !target || jev.busy}
+                onChange={next => { jev.setKind(next); }}
+              />
+            </View>
+            <View style={styles.field}>
             <Field
               colors={colors}
               label="Model"
@@ -440,8 +403,8 @@ export function JevCard({ colors, target, jev }: {
                 {jev.modelError}
               </Text>
             ) : null}
-          </View>
-          <View style={styles.field}>
+            </View>
+            <View style={styles.field}>
             <Field
               colors={colors}
               label={jev.baseUrl.trim() !== "" && jev.baseUrl.trim() !== JEV_KIND_DEFAULT[jev.kind].baseUrl
@@ -458,48 +421,56 @@ export function JevCard({ colors, target, jev }: {
                 {jev.urlError}
               </Text>
             ) : null}
-          </View>
-          <SwitchRow
+            </View>
+            <SwitchRow
             colors={colors}
             checked={jev.enabledOn}
             disabled={!jev.fresh || !target || jev.busy}
             onToggle={next => { jev.setEnabledOn(next); }}
             title="Enable Jev"
             hint="Master toggle — off keeps every capability inert without deleting the stored key."
-          />
-          <SwitchRow
+            />
+            <SwitchRow
             colors={colors}
             checked={jev.routingOn}
             disabled={!jev.fresh || !target || jev.busy || !jev.enabledOn}
             onToggle={next => { jev.setRoutingOn(next); }}
             title="Routing decisions"
             hint="When armed, bound desk routing requires the server-side Jev choice. Compatibility CLI routing uses `slp route-decide`; prepare verifies its receipt offline."
-          />
+            />
           {/* The supervision capability is switched in the Supervision section
                (one switch, with its disclosure); this line only points
               there so the Jev card does not carry a second control. */}
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-            Supervision: {jev.view.capabilities?.supervision === true ? "on" : "off"} — turn it on or off in the
-            Supervision section.
-          </Text>
-          {jev.saved && !jev.dirty ? (
-            <Text style={[styles.mutedSmall, { color: colors.statusSuccess }]} accessibilityLiveRegion="polite">Saved.</Text>
-          ) : null}
-          <Button
-            colors={colors}
-            kind="primary"
-            label={jev.busy ? "Saving…" : "Apply Jev settings"}
-            disabled={!jev.fresh || !target || jev.busy || !jev.dirty}
-            onPress={() => void jev.save()}
-          />
-          <View style={[styles.divider, { borderTopColor: colors.border }]} />
+            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Supervision is {jev.view.capabilities?.supervision === true ? "on" : "off"}; manage it in Supervisor.</Text>
+            <View style={[styles.jevApplyBar, { backgroundColor: colors.surface2 }]}>
+              <Text style={[styles.mutedSmall, { color: jev.saved && !jev.dirty ? colors.statusSuccess : colors.foregroundMuted }]} accessibilityLiveRegion="polite">
+                {jev.saved && !jev.dirty ? "Settings saved." : jev.dirty ? "Apply this draft before credential actions." : "Draft matches the saved provider."}
+              </Text>
+              <Button colors={colors} kind="primary" label={jev.busy ? "Saving…" : "Apply Jev settings"}
+                disabled={!jev.fresh || !target || jev.busy || !jev.dirty} onPress={() => void jev.save()} />
+            </View>
+          </View>
+          <View style={[styles.jevConnectionDock, { borderTopColor: colors.border, borderBottomColor: colors.border }]}>
+            <View style={styles.jevDockHead}>
+              <View style={styles.customSectionHeading}>
+                <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Saved connection</Text>
+                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Credential and test actions always use this saved provider.</Text>
+              </View>
+              <Badge colors={colors} label={jev.test === null ? "Not tested" : jev.test.ok ? "Connected" : "Test failed"}
+                tone={jev.test === null ? "neutral" : jev.test.ok ? "good" : "bad"} />
+            </View>
+            <View style={styles.jevFactList}>
+              <View style={[styles.jevFactRow, { borderTopColor: colors.border }]}><Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Provider</Text><Text style={[styles.checkTitle, { color: colors.foreground }]}>{jev.view.provider ? JEV_KIND_LABEL[jev.view.provider.kind] : "Not configured"}</Text></View>
+              <View style={[styles.jevFactRow, { borderTopColor: colors.border }]}><Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Model</Text><Text selectable style={[styles.mutedSmall, styles.mono, { color: colors.foreground }]}>{jev.view.provider?.model ?? "—"}</Text></View>
+              <View style={[styles.jevFactRow, { borderTopColor: colors.border }]}><Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Endpoint</Text><Text selectable style={[styles.mutedSmall, { color: colors.foreground }]}>{jev.view.provider?.baseUrl ?? "—"}</Text></View>
+              <View style={[styles.jevFactRow, { borderTopColor: colors.border }]}><Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Credential</Text><Text style={[styles.mutedSmall, { color: jev.view.keyPermissionsOk === false ? colors.statusWarning : colors.foreground }]}>{jev.view.hasKey ? jev.view.keyPermissionsOk === false ? "Stored · fix file permissions (chmod 600)" : "Stored" : keyOptional ? "Optional · not stored" : "Missing"}</Text></View>
+            </View>
+            {jev.view.error ? <View style={[styles.noticeBox, { borderColor: colors.statusDanger, backgroundColor: colors.surface2 }]}><Text style={[styles.mutedSmall, { color: colors.statusDanger }]}>Configuration error: {jev.view.error}</Text></View> : null}
           {// Key & connection actions name the SAVED provider — they
            // operate on the stored config, so a dirty draft locks them
            // until Apply (mockup finding 1).
           }
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            Key & connection · {JEV_KIND_LABEL[jev.view.provider?.kind ?? jev.kind]}
-          </Text>
+            <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Credential · {JEV_KIND_LABEL[jev.view.provider?.kind ?? jev.kind]}</Text>
           {jev.dirty ? (
             <View style={[styles.noticeBox, { borderColor: colors.statusWarning, backgroundColor: colors.surface2 }]}>
               <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
@@ -509,7 +480,7 @@ export function JevCard({ colors, target, jev }: {
               </Text>
             </View>
           ) : null}
-          <Field
+            <Field
             colors={colors}
             label={keyOptional ? `${JEV_KIND_LABEL[savedKind]} API token (optional)` : `${JEV_KIND_LABEL[savedKind]} API key`}
             hint={`Stored at slp-runtime/state/${JEV_KIND_DEFAULT[savedKind].keyFile} (0600) — never shown back; ${keyOptional ? "LM Studio works without it unless server authentication is enabled" : "enter a new key to replace it"}`}
@@ -519,12 +490,12 @@ export function JevCard({ colors, target, jev }: {
             disabled={!jev.fresh || !target || jev.keyBusy || jev.dirty}
             secure
           />
-          {jev.keyInput.trim() !== "" ? (
+            {jev.keyInput.trim() !== "" ? (
             <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
               Unsaved key — save it before testing.
             </Text>
           ) : null}
-          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <Button
               colors={colors}
               label={jev.keyBusy ? "Working…" : `Save ${JEV_KIND_LABEL[jev.view.provider?.kind ?? jev.kind]} key`}
@@ -543,14 +514,16 @@ export function JevCard({ colors, target, jev }: {
               disabled={!jev.fresh || !target || jev.testBusy || jev.dirty || (!keyOptional && jev.view?.hasKey !== true) || jev.keyInput.trim() !== ""}
               onPress={() => void jev.runTest()}
             />
-          </View>
-          {jev.test ? (
+            </View>
+            {jev.test ? (
             <Text style={[styles.mutedSmall, { color: jev.test.ok ? colors.statusSuccess : colors.statusDanger }]} accessibilityLiveRegion="polite">
               {jev.test.ok ? "Connection OK" : "Connection failed"}{jev.test.detail ? ` — ${jev.test.detail}` : ""}
             </Text>
-          ) : null}
+            ) : null}
+          </View>
+          </View>
         </>
       )}
-    </Card>
+    </View>
   );
 }

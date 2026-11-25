@@ -12,8 +12,17 @@ export function useRpc(contract) {
 }
 
 export function useWorkspace(workspaceId, selector) {
-  const value = paseoState.current?.workspaces?.current?.(workspaceId);
-  return value ? selector(value) : null;
+  const id = typeof workspaceId === 'string' ? workspaceId : workspaceId?.id;
+  const value = paseoState.current?.workspaces?.current?.(id);
+  return value ? (selector ? selector(value) : value) : null;
+}
+
+export function useWorkspaces(query = {}) {
+  let values = paseoState.current?.workspaces?.snapshots ?? [];
+  if (query.hosts) values = values.filter(value => query.hosts.includes(value.hostId));
+  if (query.where) values = values.filter(query.where);
+  if (typeof query.orderBy === 'function') values = [...values].sort(query.orderBy);
+  return values.map(value => value.ref);
 }
 
 export function useAgent(agentId, selector) {

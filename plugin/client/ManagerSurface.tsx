@@ -96,6 +96,7 @@ import { useOmniRouteCard, OmniRouteCard } from "./cards/omniroute.tsx";
 import { usePeerPoolCard, PeerPoolCard } from "./cards/peer-pool.tsx";
 import { useSupervisionCard, SupervisionCard } from "./cards/supervision.tsx";
 import { useToolFailureTelemetry, ToolFailureTelemetryCard } from "./cards/tool-failure-telemetry.tsx";
+import { WorktreesCard } from "./cards/worktrees.tsx";
 
 // Family knowledge derives from the shared registry (shared/runtime/families.ts):
 // FAMILY_IDS is the canonical order, FAMILY_PICKER_ORDER the picker order
@@ -195,9 +196,6 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   };
   useEffect(() => { setLocalSection(managerSection(params)); }, [params.section]);
   const sectionShown = (id: ManagerSectionId) => (activeSection === id ? null : { display: "none" as const });
-  // Role profiles: the mockup's two-column .profile-grid, measured on the
-  // card body container (never the window) — two panels ≥700px, else stacked.
-  const [profilePanelWide, setProfilePanelWide] = useState(false);
   const scrollFocusNode = (node: unknown, focus = false) => {
     const dom = node as { scrollIntoView?: (options?: { block?: string }) => void; focus?: () => void } | null;
     dom?.scrollIntoView?.({ block: "nearest" });
@@ -637,6 +635,13 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   };
 
   const headerSubtitle = `${statusFresh ? "Runtime and work settings" : view.lastError ? "Runtime read unavailable" : statusView ? "Updating saved view" : "Reading runtime"} on ${host.label}`;
+  const runtimeStateLabel = !statusView ? "Runtime inspection pending"
+    : statusView.state === "ACTIVE" ? "Runtime active"
+      : statusView.state === "RECOVERY_REQUIRED" ? "Recovery required"
+        : statusView.state === "INACTIVE" ? "Runtime inactive"
+          : `Runtime ${statusView.state.toLowerCase()}`;
+  const bindingMatches = statusView?.binding != null
+    && statusView.binding.candidateSha256 === statusView.embeddedCandidateSha256;
   const pageHeader = (id: ManagerSectionId, trailing?: ReactNode) => {
     const section = MANAGER_SECTIONS.find(candidate => candidate.id === id)!;
     return <PageHeader colors={colors} title={section.label}
@@ -794,11 +799,17 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
       {target ? <ToolFailureTelemetryCard colors={colors} telemetry={toolFailureTelemetry} /> : null}
       </View>
 
+      <View style={[styles.pageStack, sectionShown("worktrees")]}>
+        {pageHeader("worktrees")}
+        <WorktreesCard colors={colors} compact={compact} hostId={host.id} navigation={navigation} />
+      </View>
+
       {/* Keep the Profiles frame mounted while the first read is pending. */}
         <View style={[styles.pageStack, sectionShown("profiles")]}>
-        {pageHeader("profiles", routing.dirty ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : routing.saved ? <Badge colors={colors} label="Saved" tone="good" /> : undefined)}
+        {pageHeader("profiles", routing.differs ? <Badge colors={colors} label="Unsaved changes" tone="draft" /> : routing.saved ? <Badge colors={colors} label="Saved" tone="good" /> : undefined)}
         <RoutingCard
           colors={colors}
+          compact={compact}
           target={target}
           statusView={statusView}
           routing={routing}
@@ -840,7 +851,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
 
       {target ? <View style={[styles.pageStack, sectionShown("omniroute")]}>
         {pageHeader("omniroute", omniRoute.view?.models.length ? <Badge colors={colors} label={`${omniRoute.view.models.length} models`} tone="good" /> : undefined)}
-        <OmniRouteCard colors={colors} target={target} omni={omniRoute} />
+        <OmniRouteCard colors={colors} compact={compact} target={target} omni={omniRoute} />
       </View> : null}
 
       {statusView ? (
@@ -874,7 +885,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
           : jev.view?.enabled === true && jev.view.capabilities?.routing === true
             ? <Badge colors={colors} label="Routing armed" tone="good" />
             : <Badge colors={colors} label="Routing off" />)}
-        <JevCard colors={colors} target={target} jev={jev} />
+        <JevCard colors={colors} compact={compact} target={target} jev={jev} />
         <RoutingObservabilityCard colors={colors} activity={routingActivity} />
         </View>
       ) : null}
@@ -885,124 +896,92 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
           <Badge colors={colors} label={jev.view?.capabilities?.supervision === true ? "Monitoring on" : "Monitoring off"}
             tone={jev.view?.capabilities?.supervision === true ? "good" : "neutral"} />
         </View>)}
-        <SupervisionCard colors={colors} target={target} jev={jev} supervision={supervision} navigation={navigation} />
+        <SupervisionCard colors={colors} compact={compact} target={target} jev={jev} supervision={supervision} navigation={navigation} />
       </View> : null}
 
       <View style={[styles.pageStack, sectionShown("maintenance")]}>
       {pageHeader("maintenance")}
-      <RuntimeIdentity colors={colors} statusView={statusView} home={home} />
-      <Card colors={colors} title="Runtime setup" subtitle="Initial activation, runtime updates and recovery. Saving Profiles applies its choices automatically.">
-        {confirmationControls()}
-        <Button colors={colors} kind="primary" label={activationLabel(statusView)} onPress={runActivate}
-          disabled={!canMutate || !statusView || routing.busy} />
-      </Card>
-
-      <Collapse
-        colors={colors}
-        title="Advanced"
-        subtitle="Executable overrides and recovery options"
-        open={showAdvanced}
-        onToggle={setShowAdvanced}
-      >
-        <Field
-          colors={colors}
-          label="Daemon home"
-          hint="Detected automatically — change only to manage a different daemon home"
-          value={homeOverride}
-          onChangeText={setHomeOverride}
-          placeholder={detectedHome ?? "/absolute/path/to/paseo-home"}
-        />
-        {homeOverride.trim() !== "" && !isDaemonHome(homeOverride.trim()) ? (
-          <Text style={[styles.mutedSmall, { color: colors.statusDanger }]}>Enter an absolute path</Text>
-        ) : null}
-        <SwitchRow
-          colors={colors}
-          checked={adoptIdentical}
-          onToggle={setAdoptIdentical}
-          disabled={!canMutate}
-          title="Adopt identical entries"
-          hint="Adopt byte-identical existing SLP entries — recovery after a crash between patch and receipt"
-        />
-        <Field
-          colors={colors}
-          label="Node.js path (optional)"
-          hint="Absolute path to a standard Node.js binary; an invalid value fails activation instead of falling back"
-          value={nodePath}
-          onChangeText={setNodePath}
-          placeholder="/usr/bin/node"
-          disabled={!canMutate}
-        />
-        {FAMILY_IDS.map(family => (
-          <Field
-            key={family}
-            colors={colors}
-            label={`${FAMILY_LABEL[family]} executable (optional)`}
-            value={binaries[family]}
-            onChangeText={text => setBinaries(previous => ({ ...previous, [family]: text }))}
-            placeholder={`/absolute/path/to/${family}`}
-            disabled={!canMutate}
-          />
-        ))}
-      </Collapse>
-
-      <Collapse
-        colors={colors}
-        title="Maintenance"
-        subtitle="Drift inspection, interrupted operations, and deactivation"
-        open={showMaintenance}
-        onToggle={setShowMaintenance}
-      >
-        <View style={styles.field}>
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Reconcile action</Text>
-          <ChipSelect<ReconcileAction>
-            colors={colors}
-            value={reconcileAction}
-            options={[
-              { label: "Inspect", value: "inspect" as const },
-              { label: "Complete", value: "complete" as const },
-              { label: "Restore before", value: "restore-before" as const },
-            ]}
-            onChange={setReconcileAction}
-            disabled={!canMutate}
-          />
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-            Inspect is read-only; Complete and Restore before finish an interrupted operation
-          </Text>
+      <View style={styles.maintenanceSurface}>
+        <View style={[styles.maintenanceStatusBar, { backgroundColor: colors.surface1 }]} accessibilityLiveRegion="polite">
+          <View style={styles.maintenanceStatusCopy}>
+            <Text style={[styles.profileSectionTitle, { color: statusView?.state === "RECOVERY_REQUIRED" ? colors.statusWarning : colors.foreground }]}>{runtimeStateLabel}</Text>
+            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Normal activation is the primary path; recovery and executable overrides stay disclosed only when needed.</Text>
+          </View>
+          <View style={styles.chipRow}>
+            <Badge colors={colors} label={!statusView?.binding ? "Not bound" : bindingMatches ? "Binding current" : "Binding differs"}
+              tone={!statusView?.binding ? "neutral" : bindingMatches ? "good" : "draft"} />
+            {view.pending ? <Badge colors={colors} label="Operation pending" tone="draft" /> : null}
+          </View>
         </View>
-        {reconcileAction !== "inspect" ? (
-          <Field
-            colors={colors}
-            label="Interrupted operation ID"
-            hint={suggestedRecoveryOperationId
-              ? `Recovery target from journal: ${suggestedRecoveryOperationId}`
-              : "Required for Complete and Restore before"}
-            value={interruptedId}
-            onChangeText={setInterruptedId}
-            placeholder="uuid"
-            disabled={!canMutate}
-          />
-        ) : null}
-        <Button
-          colors={colors}
-          label="Reconcile"
-          onPress={runReconcile}
-          disabled={!canMutate || !statusView}
-        />
-        <View style={[styles.divider, { borderTopColor: colors.border }]} />
-        <View style={styles.field}>
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Deactivate</Text>
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{RESTORATION_NOTICE}</Text>
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{RETAINED_RUNTIME_NOTICE}</Text>
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{DISABLE_REMOVE_NOTICE}</Text>
-          <Button
-            colors={colors}
-            kind="danger"
-            label="Deactivate"
-            onPress={runDeactivate}
-            disabled={!canMutate || !statusView?.binding}
-          />
+        <View style={[styles.maintenanceWorkbenchGrid, compact && styles.maintenanceWorkbenchGridCompact]}>
+          <View style={[styles.maintenanceEvidenceDock, { borderTopColor: colors.border, borderBottomColor: colors.border }]}>
+            <RuntimeIdentity colors={colors} statusView={statusView} home={home} appearance="open" />
+          </View>
+          <View accessibilityLabel="Runtime setup" style={[styles.maintenanceControlRail, compact && styles.maintenanceControlRailCompact, { backgroundColor: colors.surface1 }]}>
+            <View style={styles.customSectionHeading}>
+              <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Guarded runtime controls</Text>
+              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Confirm exclusive authority and the canonical daemon home before any mutation.</Text>
+            </View>
+            <View style={styles.maintenanceAuthority}>{confirmationControls()}</View>
+            <View style={[styles.maintenancePrimaryAction, { backgroundColor: colors.surface2 }]}>
+              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Initial activation, runtime updates and recovery use one tracked operation ID. Saving Profiles applies its choices automatically.</Text>
+              <Button colors={colors} kind="primary" label={activationLabel(statusView)} onPress={runActivate}
+                disabled={!canMutate || !statusView || routing.busy} />
+            </View>
+
+            <Collapse colors={colors} title="Advanced" subtitle="Executable overrides and recovery options"
+              open={showAdvanced} onToggle={setShowAdvanced} appearance="inline">
+              <Field colors={colors} label="Daemon home"
+                hint="Detected automatically — change only to manage a different daemon home"
+                value={homeOverride} onChangeText={setHomeOverride}
+                placeholder={detectedHome ?? "/absolute/path/to/paseo-home"} />
+              {homeOverride.trim() !== "" && !isDaemonHome(homeOverride.trim()) ? (
+                <Text style={[styles.mutedSmall, { color: colors.statusDanger }]}>Enter an absolute path</Text>
+              ) : null}
+              <SwitchRow colors={colors} checked={adoptIdentical} onToggle={setAdoptIdentical}
+                disabled={!canMutate} title="Adopt identical entries"
+                hint="Adopt byte-identical existing SLP entries — recovery after a crash between patch and receipt" />
+              <Field colors={colors} label="Node.js path (optional)"
+                hint="Absolute path to a standard Node.js binary; an invalid value fails activation instead of falling back"
+                value={nodePath} onChangeText={setNodePath} placeholder="/usr/bin/node" disabled={!canMutate} />
+              {FAMILY_IDS.map(family => (
+                <Field key={family} colors={colors} label={`${FAMILY_LABEL[family]} executable (optional)`}
+                  value={binaries[family]} onChangeText={text => setBinaries(previous => ({ ...previous, [family]: text }))}
+                  placeholder={`/absolute/path/to/${family}`} disabled={!canMutate} />
+              ))}
+            </Collapse>
+
+            <Collapse colors={colors} title="Maintenance" subtitle="Drift inspection, interrupted operations, and deactivation"
+              open={showMaintenance} onToggle={setShowMaintenance} appearance="inline">
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Reconcile action</Text>
+                <ChipSelect<ReconcileAction> colors={colors} value={reconcileAction}
+                  options={[
+                    { label: "Inspect", value: "inspect" as const },
+                    { label: "Complete", value: "complete" as const },
+                    { label: "Restore before", value: "restore-before" as const },
+                  ]}
+                  onChange={setReconcileAction} disabled={!canMutate} />
+                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Inspect is read-only; Complete and Restore before finish an interrupted operation.</Text>
+              </View>
+              {reconcileAction !== "inspect" ? (
+                <Field colors={colors} label="Interrupted operation ID"
+                  hint={suggestedRecoveryOperationId ? `Recovery target from journal: ${suggestedRecoveryOperationId}` : "Required for Complete and Restore before"}
+                  value={interruptedId} onChangeText={setInterruptedId} placeholder="uuid" disabled={!canMutate} />
+              ) : null}
+              <Button colors={colors} label="Reconcile" onPress={runReconcile} disabled={!canMutate || !statusView} />
+              <View style={[styles.maintenanceDangerZone, { borderTopColor: colors.border }]}>
+                <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Deactivate</Text>
+                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{RESTORATION_NOTICE}</Text>
+                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{RETAINED_RUNTIME_NOTICE}</Text>
+                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{DISABLE_REMOVE_NOTICE}</Text>
+                <Button colors={colors} kind="danger" label="Deactivate" onPress={runDeactivate}
+                  disabled={!canMutate || !statusView?.binding} />
+              </View>
+            </Collapse>
+          </View>
         </View>
-      </Collapse>
+      </View>
       </View>
         </View>
       </View>

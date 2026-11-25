@@ -32,7 +32,7 @@ import {
 } from "../manager-state.ts";
 import type { RoutingRoleForm } from "../manager-state.ts";
 import type { Colors } from "../ui-kit.tsx";
-import { Button, Card, ChipSelect, Field, OptionPicker, styles, SwitchRow } from "../ui-kit.tsx";
+import { Button, ChipSelect, Collapse, Field, OptionPicker, styles, SwitchRow } from "../ui-kit.tsx";
 
 const sameRoleForm = (a: RoutingRoleForm, b: RoutingRoleForm): boolean =>
   a.family === b.family &&
@@ -212,9 +212,11 @@ export function useRoutingCard({ target, targetKey, isCurrentKey, statusView, ca
     supervisor: buildRoleChoice("supervisor", routingForm.supervisor, routing?.supervisor, featureDefsFor("supervisor").defs),
     lead: buildRoleChoice("lead", routingForm.lead, routing?.lead, featureDefsFor("lead").defs),
   };
-  const differs =
-    routingChoiceDiffers(builds.supervisor, routing?.supervisor) ||
-    routingChoiceDiffers(builds.lead, routing?.lead);
+  const roleDiffers = {
+    supervisor: routingChoiceDiffers(builds.supervisor, routing?.supervisor),
+    lead: routingChoiceDiffers(builds.lead, routing?.lead),
+  };
+  const differs = roleDiffers.supervisor || roleDiffers.lead;
   const diverged = routingDiverges(routing, statusView?.managedProfiles ?? []);
 
   // Save validates through the strict schema server-side and lands
@@ -266,6 +268,7 @@ export function useRoutingCard({ target, targetKey, isCurrentKey, statusView, ca
     busy: routingBusy,
     saved: routingSaved,
     differs,
+    roleDiffers,
     diverged,
     featureKeys: [featureKeyFor("supervisor"), featureKeyFor("lead")] as (string | null)[],
     featureDefsFor,
@@ -278,8 +281,8 @@ export function useRoutingCard({ target, targetKey, isCurrentKey, statusView, ca
 
 // ---------------------------------------------------------------------------
 // View — render-only (wave 11 S3c). The hook above owns all state and
-// handlers; this component paints them. The panel-width breakpoint state is
-// presentation-local.
+// handlers; this component paints them. Compact role selection and advanced
+// disclosures are presentation-local and never alter the saved draft.
 // ---------------------------------------------------------------------------
 
 export type RoutingCardState = ReturnType<typeof useRoutingCard>;
@@ -288,7 +291,7 @@ const PROFILE_LOADING_LABELS = { model: "Model", mode: "Mode", features: "Featur
 function PendingProfileValue({ colors, label, value }: { colors: Colors; label: string; value?: string }) {
   return <View style={styles.field}>
     <Text style={[styles.legend, { color: colors.foregroundMuted }]}>{label}</Text>
-    <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 10, backgroundColor: colors.surface2 }}>
+    <View style={{ borderRadius: 6, padding: 10, backgroundColor: colors.surface2 }}>
       <Text selectable style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
         {value === undefined ? "Loading…" : value || "Provider default"}
       </Text>
@@ -296,8 +299,9 @@ function PendingProfileValue({ colors, label, value }: { colors: Colors; label: 
   </View>;
 }
 
-export function RoutingCard({ colors, target, statusView, routing, catalogs, catalogLoadingFor, retryCatalog, retryFeatureSet, onSave, applyBusy = false, readOnly = false, catalogIsRefreshing = () => false, featureIsRefreshing = () => false }: {
+export function RoutingCard({ colors, compact = false, target, statusView, routing, catalogs, catalogLoadingFor, retryCatalog, retryFeatureSet, onSave, applyBusy = false, readOnly = false, catalogIsRefreshing = () => false, featureIsRefreshing = () => false }: {
   colors: Colors;
+  compact?: boolean;
   target: TargetValue | null;
   statusView: StatusResult | null;
   routing: RoutingCardState;
@@ -311,32 +315,251 @@ export function RoutingCard({ colors, target, statusView, routing, catalogs, cat
   catalogIsRefreshing?: (scope: string) => boolean;
   featureIsRefreshing?: (key: string) => boolean;
 }) {
-  return (
-    <Card
+  const [compactRole, setCompactRole] = useState<RoutingRole>("supervisor");
+  const [advancedOpen, setAdvancedOpen] = useState<Record<RoutingRole, boolean>>({
+    supervisor: false,
+    lead: false,
+  });
+  const roles = (["supervisor", "lead"] as const);
+  const visibleRoles: readonly RoutingRole[] = compact ? [compactRole] : roles;
+  const roleName = (role: RoutingRole) => role === "supervisor" ? "Supervisor" : "Lead";
+  const actionStatus = !statusView?.binding
+    ? "Activate first — role profiles are saved against a live binding."
+    : routing.busy
+      ? "Saving both role profiles…"
+      : applyBusy
+        ? "Applying the saved profiles to future launches…"
+        : routing.diverged
+          ? "Saved profiles differ from the live binding. Save and apply to use this draft for future launches."
+          : routing.saved
+            ? "Saved — both profiles match the live binding."
+            : routing.differs
+              ? "Unsaved changes are ready to review and apply."
+              : "Both role profiles match the saved draft.";
+
+  const renderAdvanced = (role: RoutingRole, disabled: boolean, catalogPending: boolean, roleCatalog: CatalogResult | undefined) => {
+    const form = routing.form[role];
+    const thinking = thinkingOptionsFor(roleCatalog, form.model);
+    const featureDefs = routing.featureDefsFor(role);
+    const featuresPending = !routing.ready || !featureDefs.loaded;
+    return <Collapse
       colors={colors}
-      title="Role profiles"
-      subtitle="Choose each role's provider, model, mode, features and thinking option. Save profiles saves and applies your choices to future launches."
+      title="Advanced settings"
+      subtitle="Mode, provider features and thinking"
+      appearance="inline"
+      open={advancedOpen[role]}
+      onToggle={open => setAdvancedOpen(current => ({ ...current, [role]: open }))}
     >
+      <View style={styles.profileAdvancedBody}>
+        {catalogPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.mode} value={routing.ready && !routing.readError ? form.modeId : undefined} /> : roleCatalog && roleCatalog.modes.length > 0 ? (
+          <View style={styles.field}>
+            <Text style={[styles.legend, { color: colors.foregroundMuted }]}>Mode</Text>
+            <ChipSelect
+              colors={colors}
+              variant="choice"
+              value={form.modeId}
+              options={[
+                { label: "Provider default", value: "" },
+                ...roleCatalog.modes.map(mode => ({ label: mode.label, value: mode.id })),
+                ...(form.modeId !== "" && !roleCatalog.modes.some(mode => mode.id === form.modeId)
+                  ? [{ label: form.modeId, value: form.modeId }]
+                  : []),
+              ]}
+              onChange={routing.setField(role, "modeId")}
+              disabled={disabled}
+            />
+          </View>
+        ) : roleCatalog && !roleCatalog.error && form.modeId === "" ? (
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
+            {FAMILY_LABEL[form.family]} declares no modes.
+          </Text>
+        ) : (
+          <View style={styles.field}>
+            {roleCatalog && !roleCatalog.error ? (
+              <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
+                Stored mode &quot;{form.modeId}&quot; is not declared — {FAMILY_LABEL[form.family]} lists no modes.
+              </Text>
+            ) : null}
+            <Field
+              colors={colors}
+              label="Mode"
+              value={form.modeId}
+              onChangeText={routing.setField(role, "modeId")}
+              placeholder={roleCatalog && !roleCatalog.error ? "Leave empty — no modes declared" : "Mode ID — e.g. bypass"}
+              disabled={disabled}
+            />
+          </View>
+        )}
+
+        {featureDefs.loading ? (
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Loading features…</Text>
+        ) : null}
+        {featureDefs.error && featureDefs.defs.length > 0 ? (
+          <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Feature refresh unavailable: {featureDefs.error}. Showing previous controls.</Text>
+        ) : null}
+        {featuresPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.features} /> : featureDefs.defs.length > 0 ? (
+          <View style={styles.profileFeatureList}>
+            {featureDefs.defs.map(def => (
+              <View key={def.id} style={styles.profileFeature}>
+                {def.type === "toggle" ? (
+                  <SwitchRow
+                    colors={colors}
+                    checked={(form.feature[def.id] ?? "") === "" ? def.value : form.feature[def.id] === "true"}
+                    onToggle={next => routing.setFeature(role, def.id)(String(next))}
+                    title={def.label}
+                    hint={def.description}
+                    disabled={disabled}
+                  />
+                ) : (
+                  <View style={styles.field}>
+                    <Text style={[styles.legend, { color: colors.foregroundMuted }]}>{def.label}</Text>
+                    <ChipSelect
+                      colors={colors}
+                      variant="choice"
+                      value={form.feature[def.id] ?? ""}
+                      options={[
+                        { label: "Provider default", value: "" },
+                        ...def.options.map(option => ({ label: option.label, value: option.id })),
+                      ]}
+                      onChange={routing.setFeature(role, def.id)}
+                      disabled={disabled}
+                    />
+                    {def.description ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{def.description}</Text> : null}
+                  </View>
+                )}
+              </View>
+            ))}
+          </View>
+        ) : (
+          <>
+            <Field
+              colors={colors}
+              label="Feature values (JSON)"
+              hint='Provider feature flags — e.g. {"auto_accept": true}'
+              value={form.features}
+              onChangeText={routing.setField(role, "features")}
+              placeholder="{}"
+              disabled={disabled}
+            />
+            {featureDefs.error ? (
+              <>
+                <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
+                  Feature controls unavailable: {featureDefs.error} — edit JSON or retry.
+                </Text>
+                <Button
+                  colors={colors}
+                  label="Retry feature controls"
+                  onPress={() => { if (featureDefs.key) void retryFeatureSet(featureDefs.key); }}
+                  disabled={disabled || featureDefs.loading}
+                />
+              </>
+            ) : null}
+          </>
+        )}
+
+        {form.family === "antigravity" ? (
+          <Text style={[styles.legend, { color: colors.foregroundMuted }]}>Thinking effort is selected through the Antigravity model ID.</Text>
+        ) : catalogPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.thinking} value={routing.ready && !routing.readError ? form.thinkingOptionId : undefined} /> : thinking === null ? (
+          <Field
+            colors={colors}
+            label="Thinking option"
+            hint="Enter an option ID or leave empty for the provider default"
+            value={form.thinkingOptionId}
+            onChangeText={routing.setField(role, "thinkingOptionId")}
+            placeholder="Thinking option ID"
+            disabled={disabled}
+          />
+        ) : thinking.options.length > 0 ? (
+          <View style={styles.field}>
+            <Text style={[styles.legend, { color: colors.foregroundMuted }]}>Thinking option</Text>
+            <ChipSelect
+              colors={colors}
+              value={form.thinkingOptionId}
+              options={[
+                { label: thinking.defaultId ? `Provider default (${thinking.defaultId})` : "Provider default", value: "" },
+                ...thinking.options.map(option => ({
+                  label: option.id === thinking.defaultId || option.isDefault ? `${option.label} (default)` : option.label,
+                  value: option.id,
+                })),
+                ...(form.thinkingOptionId !== "" && !thinking.options.some(option => option.id === form.thinkingOptionId)
+                  ? [{ label: `${form.thinkingOptionId} (stored)`, value: form.thinkingOptionId }]
+                  : []),
+              ]}
+              onChange={routing.setField(role, "thinkingOptionId")}
+              disabled={disabled}
+            />
+          </View>
+        ) : null}
+      </View>
+    </Collapse>;
+  };
+
+  return (
+    <View style={styles.profileSurface} accessibilityLabel="Role profile configuration">
+      <View style={styles.profileSectionIntro}>
+        <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Compare current draft</Text>
+        <Text style={[styles.muted, { color: colors.foregroundMuted }]}>Provider and model stay visible. Open advanced settings only for provider-specific tuning.</Text>
+      </View>
+
+      {compact ? (
+        <View style={styles.field}>
+          <Text style={[styles.legend, { color: colors.foregroundMuted }]}>Edit role</Text>
+          <ChipSelect
+            colors={colors}
+            variant="choice"
+            value={compactRole}
+            options={roles.map(role => ({ label: roleName(role), value: role }))}
+            onChange={value => setCompactRole(value as RoutingRole)}
+          />
+        </View>
+      ) : null}
+
       <View
-        style={styles.profileGrid}
+        accessibilityLabel="Role profile comparison"
+        style={[styles.profileCompareRail, { backgroundColor: colors.surface1 }]}
       >
-      {(["supervisor", "lead"] as const).map(role => {
+        {(compact ? [compactRole] : roles).map(role => {
+          const form = routing.form[role];
+          return <View key={role} style={styles.profileCompareItem}>
+            <View style={styles.profileCompareHeading}>
+              <Text style={[styles.profileCompareRole, { color: colors.foreground }]}>{roleName(role)}</Text>
+              <Text style={[styles.profileCompareState, { color: routing.roleDiffers[role] ? colors.statusWarning : colors.foregroundMuted }]}>
+                {!routing.ready ? "Loading…" : routing.roleDiffers[role] ? "Changed" : "Saved draft"}
+              </Text>
+            </View>
+            <Text style={[styles.profileCompareValue, { color: colors.foreground }]} numberOfLines={1}>{FAMILY_LABEL[form.family]}</Text>
+            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]} numberOfLines={1}>{form.model.trim() || "Provider default model"}</Text>
+          </View>;
+        })}
+      </View>
+
+      {routing.readError ? <View style={styles.profileReadError}>
+        <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Profile read unavailable: {routing.readError}</Text>
+        <Button colors={colors} label="Retry profile read" onPress={routing.retryRead} />
+      </View> : null}
+
+      <View style={[styles.profileWorkbenchGrid, compact && styles.profileWorkbenchGridCompact]}>
+      {visibleRoles.map((role, index) => {
         const form = routing.form[role];
         const roleCatalog = catalogs[catalogScope(form.family, role)];
-        const thinking = thinkingOptionsFor(roleCatalog, form.model);
         const featureDefs = routing.featureDefsFor(role);
         const metadataRefreshing = catalogIsRefreshing(catalogScope(form.family, role)) || (featureDefs.key != null && featureIsRefreshing(featureDefs.key));
         const disabled = !target || routing.busy || applyBusy || readOnly || !routing.fresh || metadataRefreshing;
         const catalogPending = !routing.ready || roleCatalog === undefined;
-        const featuresPending = !routing.ready || !featureDefs.loaded;
         return (
           <View
             key={role}
-            style={[styles.profilePanel, { borderColor: colors.border, backgroundColor: colors.surface0 }]}
+            accessibilityLabel={`${roleName(role)} profile editor`}
+            style={[
+              styles.profileWorkbench,
+              compact && styles.profileWorkbenchCompact,
+              !compact && index > 0 && styles.profileWorkbenchSecond,
+              !compact && index > 0 && { borderLeftColor: colors.border },
+            ]}
           >
-            <View style={[styles.profileHeading, { borderBottomColor: colors.border }]}>
+            <View style={styles.profileHeading}>
               <Text style={[styles.profileRole, { color: colors.foreground }]}>
-                {role === "supervisor" ? "SLP Supervisor" : "SLP Lead"}
+                SLP {roleName(role)}
               </Text>
               <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
                 {role === "supervisor" ? "Supervision and review" : "Task planning and delegation"}
@@ -367,10 +590,6 @@ export function RoutingCard({ colors, target, statusView, routing, catalogs, cat
               </Text>
             ) : null}
             {!catalogPending && metadataRefreshing ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Refreshing provider options…</Text> : null}
-            {routing.readError ? <View>
-              <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Profile read unavailable: {routing.readError}</Text>
-              <Button colors={colors} label="Retry profile read" onPress={routing.retryRead} />
-            </View> : null}
             {catalogPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.model} value={routing.ready && !routing.readError ? form.model : undefined} /> : (
               <OptionPicker
                 colors={colors}
@@ -392,200 +611,27 @@ export function RoutingCard({ colors, target, statusView, routing, catalogs, cat
                 disabled={disabled || catalogLoadingFor === catalogScope(form.family, role)}
               />
             ) : null}
-            {catalogPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.mode} value={routing.ready && !routing.readError ? form.modeId : undefined} /> : roleCatalog && roleCatalog.modes.length > 0 ? (
-              <View style={styles.field}>
-                <Text style={[styles.legend, { color: colors.foregroundMuted }]}>Mode</Text>
-                <ChipSelect
-                  colors={colors}
-                  variant="choice"
-                  value={form.modeId}
-                  options={[
-                    { label: "Provider default", value: "" },
-                    ...roleCatalog.modes.map(mode => ({ label: mode.label, value: mode.id })),
-                    // A stored mode the catalog doesn't list stays visible.
-                    ...(form.modeId !== "" && !roleCatalog.modes.some(mode => mode.id === form.modeId)
-                      ? [{ label: form.modeId, value: form.modeId }]
-                      : []),
-                  ]}
-                  onChange={routing.setField(role, "modeId")}
-                  disabled={disabled}
-                />
-              </View>
-            ) : roleCatalog && !roleCatalog.error && form.modeId === "" ? (
-              // Successful catalog declaring no modes — nothing to pick and
-              // nothing stored; a free-text "e.g. bypass" would teach a mode
-              // the provider does not have.
-              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-                {FAMILY_LABEL[form.family]} declares no modes.
-              </Text>
-            ) : (
-              <View style={styles.field}>
-                {roleCatalog && !roleCatalog.error ? (
-                  // A stored mode the ready catalog doesn't declare — keep it
-                  // visible as an actionable warning; clearing stays a
-                  // deliberate Human edit, never a silent rewrite.
-                  <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
-                    Stored mode &quot;{form.modeId}&quot; is not declared — {FAMILY_LABEL[form.family]} lists no modes.
-                  </Text>
-                ) : null}
-                <Field
-                  colors={colors}
-                  label="Mode"
-                  value={form.modeId}
-                  onChangeText={routing.setField(role, "modeId")}
-                  placeholder={roleCatalog && !roleCatalog.error ? "Leave empty — no modes declared" : "Mode ID — e.g. bypass"}
-                  disabled={disabled}
-                />
-              </View>
-            )}
-            {featureDefs.loading ? (
-              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Loading features…</Text>
-            ) : null}
-            {featureDefs.error && featureDefs.defs.length > 0 ? <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Feature refresh unavailable: {featureDefs.error}. Showing previous controls.</Text> : null}
-            {featuresPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.features} /> : featureDefs.defs.length > 0 ? (
-              featureDefs.defs.map(def => (
-                // The mockup's .profile-feature tinted box around each
-                // provider feature control.
-                <View key={def.id} style={[styles.profileFeature, { backgroundColor: colors.surface2 }]}>
-                {def.type === "toggle" ? (
-                  <SwitchRow
-                    colors={colors}
-                    checked={(form.feature[def.id] ?? "") === "" ? def.value : form.feature[def.id] === "true"}
-                    onToggle={next => routing.setFeature(role, def.id)(String(next))}
-                    title={def.label}
-                    hint={def.description}
-                    disabled={disabled}
-                  />
-                ) : (
-                  <View style={styles.field}>
-                    <Text style={[styles.legend, { color: colors.foregroundMuted }]}>{def.label}</Text>
-                    <ChipSelect
-                      colors={colors}
-                      variant="choice"
-                      value={form.feature[def.id] ?? ""}
-                      options={[
-                        { label: "Provider default", value: "" },
-                        ...def.options.map(option => ({ label: option.label, value: option.id })),
-                      ]}
-                      onChange={routing.setFeature(role, def.id)}
-                      disabled={disabled}
-                    />
-                    {def.description ? (
-                      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{def.description}</Text>
-                    ) : null}
-                  </View>
-                )}
-                </View>
-              ))
-            ) : (
-              <>
-                <Field
-                  colors={colors}
-                  label="Feature values (JSON)"
-                  hint='Provider feature flags — e.g. {"auto_accept": true}'
-                  value={form.features}
-                  onChangeText={routing.setField(role, "features")}
-                  placeholder="{}"
-                  disabled={disabled}
-                />
-                {featureDefs.error ? (
-                  <>
-                    <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
-                      Feature controls unavailable: {featureDefs.error} — edit JSON or retry.
-                    </Text>
-                    <Button
-                      colors={colors}
-                      label="Retry feature controls"
-                      onPress={() => {
-                        if (featureDefs.key) void retryFeatureSet(featureDefs.key);
-                      }}
-                      disabled={disabled || featureDefs.loading}
-                    />
-                  </>
-                ) : null}
-              </>
-            )}
-            {form.family === "antigravity" ? (
-              <Text style={[styles.legend, { color: colors.foregroundMuted }]}>Thinking effort is selected through the Antigravity model ID.</Text>
-            ) : catalogPending ? <PendingProfileValue colors={colors} label={PROFILE_LOADING_LABELS.thinking} value={routing.ready && !routing.readError ? form.thinkingOptionId : undefined} /> : thinking === null ? (
-              // No catalog / no picked model / model not listed — the
-              // established free-text degradation path.
-              <Field
-                colors={colors}
-                label="Thinking option"
-                hint="Enter an option ID or leave empty for the provider default"
-                value={form.thinkingOptionId}
-                onChangeText={routing.setField(role, "thinkingOptionId")}
-                placeholder="Thinking option ID"
-                disabled={disabled}
-              />
-            ) : thinking.options.length > 0 ? (
-              <View style={styles.field}>
-                <Text style={[styles.legend, { color: colors.foregroundMuted }]}>Thinking option</Text>
-                <ChipSelect
-                  colors={colors}
-                  value={form.thinkingOptionId}
-                  options={[
-                    {
-                      label: thinking.defaultId
-                        ? `Provider default (${thinking.defaultId})`
-                        : "Provider default",
-                      value: "",
-                    },
-                    ...thinking.options.map(option => ({
-                      label: option.id === thinking.defaultId || option.isDefault
-                        ? `${option.label} (default)`
-                        : option.label,
-                      value: option.id,
-                    })),
-                    // Same escape hatch as the mode picker: a stored
-                    // option the model doesn't declare stays visible and
-                    // clearable, marked "(stored)" so it reads as
-                    // leftover rather than a real option. It only exists
-                    // inside this declaring-model branch — a model
-                    // declaring ZERO options renders no control at all
-                    // (host parity: the stored ID is never surfaced).
-                    ...(form.thinkingOptionId !== "" &&
-                      !thinking.options.some(option => option.id === form.thinkingOptionId)
-                      ? [{ label: `${form.thinkingOptionId} (stored)`, value: form.thinkingOptionId }]
-                      : []),
-                  ]}
-                  onChange={routing.setField(role, "thinkingOptionId")}
-                  disabled={disabled}
-                />
-              </View>
-            ) : null}
+            {renderAdvanced(role, disabled, catalogPending, roleCatalog)}
           </View>
         );
       })}
       </View>
-      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-        Peers use the pool: the bound desk resolves a seat server-side or requests an
-        independent Lead choice. The picks above configure Supervisor and Lead.
-      </Text>
-      {routing.diverged ? (
-        <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
-          Saved profile choices differ from the live profiles. Save profiles applies
-          successful saves to future launches. If applying fails, inspect the reported
-          operation under Maintenance; the saved choices remain available.
-        </Text>
-      ) : null}
-      {routing.saved && statusView?.binding && !routing.diverged ? (
-        <Text style={[styles.mutedSmall, { color: colors.statusSuccess }]}>
-          Saved — matches the live binding.
-        </Text>
-      ) : null}
-      {!statusView?.binding ? (
-        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-          Activate first — role profiles are saved against a live binding.
-        </Text>
-      ) : null}
-      <Button
-        colors={colors}
-        label={routing.busy ? "Saving…" : applyBusy ? "Applying…" : "Save profiles"}
-        disabled={!target || routing.busy || applyBusy || readOnly || !routing.fresh || !statusView?.binding || !routing.differs}
-        onPress={onSave ?? (() => void routing.save())}
-      />
-    </Card>
+
+      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Peers continue to use the pool; these choices configure only Supervisor and Lead.</Text>
+
+      <View style={[styles.profileActionBar, { backgroundColor: colors.surface1 }]} accessibilityLiveRegion="polite">
+        <View style={styles.profileActionCopy}>
+          <Text style={[styles.profileActionTitle, { color: routing.diverged || routing.dirty ? colors.statusWarning : colors.foreground }]}>{actionStatus}</Text>
+          {routing.diverged ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>If Apply fails, the saved draft remains available; inspect the operation under Maintenance.</Text> : null}
+        </View>
+        <Button
+          colors={colors}
+          kind="primary"
+          label={routing.busy ? "Saving…" : applyBusy ? "Applying…" : "Save profiles"}
+          disabled={!target || routing.busy || applyBusy || readOnly || !routing.fresh || !statusView?.binding || !routing.differs}
+          onPress={onSave ?? (() => void routing.save())}
+        />
+      </View>
+    </View>
   );
 }

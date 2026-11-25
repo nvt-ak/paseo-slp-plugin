@@ -11,7 +11,7 @@
 // and opens the Manager.
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useTargetSnapshot } from "../target-async.ts";
 import { usePaseo } from "@getpaseo/plugin/client";
 import type { TargetValue } from "../../shared/contracts.ts";
@@ -27,6 +27,7 @@ import type {
 } from "../../shared/supervision.ts";
 import { errorMessage } from "../manager-state.ts";
 import { notifySupervisionChanged } from "../supervision-controls.ts";
+import { formatTimestamp, timestampAccessibilityLabel } from "../format-timestamp.ts";
 import {
   agentChoices,
   configFromForm,
@@ -46,7 +47,7 @@ import {
 } from "../supervision-form.ts";
 import type { AgentChoice, AgentDirectoryEntry, SupervisionForm } from "../supervision-form.ts";
 import type { Colors } from "../ui-kit.tsx";
-import { Badge, Button, Card, CheckRow, ChipSelect, Collapse, Field, styles, SummaryTile, SwitchRow } from "../ui-kit.tsx";
+import { Badge, Button, CheckRow, ChipSelect, Collapse, Field, styles, SwitchRow } from "../ui-kit.tsx";
 import type { JevCardState } from "./jev.tsx";
 
 type Navigation = { openAgent(input: { agentId: string }): void } | undefined;
@@ -252,7 +253,7 @@ function TechnicalDetails({ colors, data }: { colors: Colors; data: GetSupervisi
         </Text>
       ) : null}
       {(data.observations ?? []).map(entry => (
-        <View key={entry.fingerprint} style={[styles.noticeBox, { borderColor: colors.border, backgroundColor: colors.surface2 }]}>
+        <View key={entry.fingerprint} style={[styles.supervisionFindingRow, { borderTopColor: colors.border }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Badge colors={colors} label={entry.state} tone={tone(entry.state)} />
             <Text style={muted}>case {shortId(entry.fingerprint)} · peer {entry.peerId} · lead {entry.leadAgentId} · {entry.updatedAt}</Text>
@@ -328,8 +329,9 @@ const migrationText = (migration: SupervisionMigration): string => {
   return `Settings from an earlier version were found for ${parts.join(" and ")}.`;
 };
 
-export function SupervisionCard({ colors, target, jev, supervision, navigation }: {
+export function SupervisionCard({ colors, compact, target, jev, supervision, navigation }: {
   colors: Colors;
+  compact: boolean;
   target: TargetValue | null;
   jev: JevCardState;
   supervision: SupervisionCardState;
@@ -369,17 +371,49 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
     }
   };
 
+  const leadOptions = leads.map(row => {
+    const gate = gates[row.agentId];
+    const hint = [
+      row.detail,
+      row.custom ? "has custom settings (kept unless you change this row)" : null,
+      gate !== undefined && gate !== null ? describeReason(gate) : null,
+    ].filter(Boolean).join(" — ");
+    return (
+      <View key={row.agentId} style={[styles.supervisionPickerRow, { borderTopColor: colors.border }]}>
+        <CheckRow
+          colors={colors}
+          checked={leadChecked(form, row.agentId) || row.custom}
+          title={row.title}
+          hint={hint}
+          disabled={disabled || row.workspaceId === null}
+          onToggle={next => {
+            if (row.workspaceId === null) return;
+            const pick = { agentId: row.agentId, workspaceId: row.workspaceId };
+            supervision.edit(current => toggleLead(current, pick, next));
+          }}
+        />
+      </View>
+    );
+  });
+
   return (
-    <Card
-      colors={colors}
-      title="Monitoring policy"
-      subtitle="Choose what to monitor and what happens when Jev confirms a communication issue."
-    >
-      <View style={styles.summaryGrid}>
-        <SummaryTile colors={colors} label="Monitoring" value={capabilityOn ? "On" : "Off"} tone={capabilityOn ? "good" : "neutral"} />
-        <SummaryTile colors={colors} label="Coverage" value={form.scope === "all" ? "All Leads" : "Selected Leads"} />
-        <SummaryTile colors={colors} label="Response" value={form.mode === "notify" ? "Alert Supervisor" : "Record only"} />
-        <SummaryTile colors={colors} label="Findings" value={String(summary.issues.length)} tone={summary.issues.length > 0 ? "warning" : "neutral"} />
+    <View style={styles.supervisionSurface}>
+      <View style={[styles.supervisionStatusBar, { backgroundColor: colors.surface1 }]} accessibilityLiveRegion="polite">
+        <View style={styles.supervisionStatusCopy}>
+          <Text style={[styles.profileSectionTitle, { color: TONE_COLOR(colors, status.tone) }]}>{status.text}</Text>
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Monitoring is off by default; findings are review signals, never acceptance decisions.</Text>
+        </View>
+        <View style={styles.chipRow}>
+          <Badge colors={colors} label={capabilityOn ? "Monitoring on" : "Monitoring off"} tone={capabilityOn ? "good" : "neutral"} />
+          <Badge colors={colors} label={form.scope === "all" ? "All Leads" : "Selected Leads"} />
+          <Badge colors={colors} label={`${summary.issues.length} finding${summary.issues.length === 1 ? "" : "s"}`} tone={summary.issues.length > 0 ? "draft" : "neutral"} />
+        </View>
+      </View>
+      <View style={[styles.supervisionWorkbenchGrid, compact && styles.supervisionWorkbenchGridCompact]}>
+      <View style={[styles.supervisionPolicyRail, compact && styles.supervisionPolicyRailCompact, { backgroundColor: colors.surface1 }]}>
+      <View style={styles.customSectionHeading}>
+        <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Monitoring policy</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Choose coverage, response and the threshold Jev must meet.</Text>
       </View>
       <SwitchRow
         colors={colors}
@@ -404,11 +438,6 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
       {switchError !== null ? (
         <Text style={[styles.mutedSmall, { color: colors.statusDanger }]} accessibilityLiveRegion="polite">{switchError}</Text>
       ) : null}
-
-      <View style={[styles.noticeBox, { borderColor: TONE_COLOR(colors, status.tone), backgroundColor: colors.surface2 }]} accessibilityLiveRegion="polite">
-        <Text style={[styles.eyebrow, { color: colors.foregroundMuted }]}>Current status</Text>
-        <Text style={[styles.checkTitle, { color: TONE_COLOR(colors, status.tone) }]}>{status.text}</Text>
-      </View>
 
       {data !== null && !supervision.fresh && supervision.readError === null ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Refreshing supervision settings…</Text> : null}
       {supervision.readError !== null ? (
@@ -435,7 +464,7 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
         </Notice>
       ) : null}
 
-      <Section colors={colors} title="Which Leads">
+      <Section colors={colors} title={`Which Leads${leads.length > 0 ? ` · ${leads.length}` : ""}`}>
         <ChipSelect<"all" | "selected">
           colors={colors}
           variant="choice"
@@ -459,31 +488,20 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
           <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
             No SLP Leads are running right now.{form.scope === "all" ? " New Leads are picked up automatically." : ""}
           </Text>
-        ) : (
-          leads.map(row => {
-            const gate = gates[row.agentId];
-            const hint = [
-              row.detail,
-              row.custom ? "has custom settings (kept unless you change this row)" : null,
-              gate !== undefined && gate !== null ? describeReason(gate) : null,
-            ].filter(Boolean).join(" — ");
-            return (
-              <CheckRow
-                key={row.agentId}
-                colors={colors}
-                checked={leadChecked(form, row.agentId) || row.custom}
-                title={row.title}
-                hint={hint}
-                disabled={disabled || row.workspaceId === null}
-                onToggle={next => {
-                  if (row.workspaceId === null) return;
-                  const pick = { agentId: row.agentId, workspaceId: row.workspaceId };
-                  supervision.edit(current => toggleLead(current, pick, next));
-                }}
-              />
-            );
-          })
+        ) : compact ? leadOptions : (
+          <ScrollView
+            style={styles.supervisionLeadList}
+            contentContainerStyle={styles.supervisionLeadListContent}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            accessibilityLabel="Active SLP Leads"
+          >
+            {leadOptions}
+          </ScrollView>
         )}
+        {!compact && leads.length > 0 ? (
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Scroll this list to review all active Leads.</Text>
+        ) : null}
         <View style={{ flexDirection: "row" }}>
           <Button colors={colors} kind="ghost" label="Refresh list" disabled={!target} onPress={supervision.refreshAgents} />
         </View>
@@ -505,8 +523,8 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
             </Text>
           ) : (
             supervisors.map(row => (
+              <View key={row.agentId} style={[styles.supervisionPickerRow, { borderTopColor: colors.border }]}>
               <CheckRow
-                key={row.agentId}
                 colors={colors}
                 checked={form.supervisor?.agentId === row.agentId}
                 title={row.title}
@@ -517,6 +535,7 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
                   supervisor: next ? { agentId: row.agentId, workspaceId: row.workspaceId } : null,
                 }))}
               />
+              </View>
             ))
           )
         ) : (
@@ -526,7 +545,7 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
         )}
       </Section>
 
-      <Collapse colors={colors} title="Advanced" open={advancedOpen} onToggle={setAdvancedOpen}>
+      <Collapse colors={colors} title="Advanced" open={advancedOpen} onToggle={setAdvancedOpen} appearance="inline">
         <Field
           colors={colors}
           label="Confidence needed"
@@ -544,7 +563,7 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
           disabled={disabled}
         />
       </Collapse>
-      <Collapse colors={colors} title="What is sent and what it costs" open={disclosureOpen} onToggle={setDisclosureOpen}>
+      <Collapse colors={colors} title="What is sent and what it costs" open={disclosureOpen} onToggle={setDisclosureOpen} appearance="inline">
         <Disclosure colors={colors} />
       </Collapse>
 
@@ -558,9 +577,6 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
           ) : null}
         </Notice>
       ) : null}
-      {supervision.saved && !supervision.dirty ? (
-        <Text style={[styles.mutedSmall, { color: colors.statusSuccess }]} accessibilityLiveRegion="polite">Saved.</Text>
-      ) : null}
       {supervision.unverified.length > 0 ? (
         <Notice colors={colors} tone="warn">
           {supervision.unverified.map(item => (
@@ -573,7 +589,11 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
           ))}
         </Notice>
       ) : null}
-      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+      <View style={[styles.supervisionActionBar, { backgroundColor: colors.surface2 }]}>
+        <Text style={[styles.mutedSmall, { color: supervision.saved && !supervision.dirty ? colors.statusSuccess : colors.foregroundMuted }]} accessibilityLiveRegion="polite">
+          {supervision.saved && !supervision.dirty ? "Policy saved." : supervision.dirty ? "Unsaved policy changes." : "Policy matches the saved configuration."}
+        </Text>
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
         <Button
           colors={colors}
           kind="primary"
@@ -583,28 +603,41 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
         />
         <Button colors={colors} kind="ghost" label={supervision.dirty ? "Discard changes" : "Reload"}
           disabled={!target || supervision.busy} onPress={() => void supervision.reload()} />
+        </View>
       </View>
-
-      <View style={[styles.divider, { borderTopColor: colors.border }]} />
-      <Section colors={colors} title="Recent findings">
+      </View>
+      <View style={[styles.supervisionFindingsDesk, { borderTopColor: colors.border, borderBottomColor: colors.border }]}>
+        <View style={styles.supervisionFindingsHead}>
+          <View style={styles.customSectionHeading}>
+            <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Recent findings</Text>
+            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Redacted evidence from this observer, including gaps that could not be assessed.</Text>
+          </View>
+          <Badge colors={colors} label={form.mode === "notify" ? "Alerts enabled" : "Record only"} tone={form.mode === "notify" ? "managed" : "neutral"} />
+        </View>
         {data === null || (data.observations === null && data.gates === null) ? (
           <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
             {data === null ? "Loading…" : "Nothing to show — the observer is not running for this Paseo home."}
           </Text>
         ) : (
           <>
+            <View style={styles.chipRow}>
+              <Badge colors={colors} label={`${summary.okCount} clean`} tone={summary.okCount > 0 ? "good" : "neutral"} />
+              <Badge colors={colors} label={`${summary.inProgress} in progress`} tone={summary.inProgress > 0 ? "draft" : "neutral"} />
+              <Badge colors={colors} label={`${summary.unassessed.reduce((total, group) => total + group.count, 0)} unassessed`} tone={summary.unassessed.length > 0 ? "draft" : "neutral"} />
+            </View>
             {summary.issues.length === 0 ? (
-              <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No confirmed findings.</Text>
+              <View style={[styles.supervisionEmpty, { backgroundColor: colors.surface1 }]}><Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No confirmed findings in the retained observation window.</Text></View>
             ) : summary.issues.map(issue => (
-              <Notice key={issue.fingerprint} colors={colors} tone="warn">
+              <View key={issue.fingerprint} style={[styles.supervisionFindingRow, { borderTopColor: colors.border }]}>
                 <Text style={[styles.checkTitle, { color: colors.foreground }]}>
                   {names(issue.leadAgentId)} → {names(issue.peerId)}
                 </Text>
                 {issue.problems.map(problem => (
                   <Text key={problem} style={[styles.mutedSmall, { color: colors.statusWarning }]}>{problem}</Text>
                 ))}
-                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-                  {new Date(issue.at).toLocaleString()}{issue.delivery !== null ? ` · ${issue.delivery}` : ""}
+                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}
+                  accessibilityLabel={timestampAccessibilityLabel("Observed", issue.at)}>
+                  {formatTimestamp(issue.at)}{issue.delivery !== null ? ` · ${issue.delivery}` : ""}
                 </Text>
                 {navigation !== undefined ? (
                   <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
@@ -612,11 +645,8 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
                     <Button colors={colors} kind="ghost" label="Open Peer" onPress={() => navigation.openAgent({ agentId: issue.peerId })} />
                   </View>
                 ) : null}
-              </Notice>
+              </View>
             ))}
-            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-              {summary.okCount} checked with no issue · {summary.inProgress} in progress
-            </Text>
             {summary.unassessed.length > 0 ? (
               <View style={{ gap: 2 }}>
                 <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Not checked:</Text>
@@ -630,12 +660,13 @@ export function SupervisionCard({ colors, target, jev, supervision, navigation }
             <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
               No findings does not mean communication was fine — many conversations cannot be checked.
             </Text>
-            <Collapse colors={colors} title="Technical details" open={technicalOpen} onToggle={setTechnicalOpen}>
+            <Collapse colors={colors} title="Technical details" open={technicalOpen} onToggle={setTechnicalOpen} appearance="inline">
               <TechnicalDetails colors={colors} data={data} />
             </Collapse>
           </>
         )}
-      </Section>
-    </Card>
+      </View>
+      </View>
+    </View>
   );
 }

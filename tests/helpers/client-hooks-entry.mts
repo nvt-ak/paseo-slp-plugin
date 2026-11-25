@@ -23,3 +23,4 @@ export { ChipSelect, OptionPicker, styles as controlStyles } from "../../plugin/
 export { PeerPoolCard } from "../../plugin/client/cards/peer-pool.tsx";
 export { useToolFailureTelemetry, ToolFailureTelemetryCard } from "../../plugin/client/cards/tool-failure-telemetry.tsx";
 export { formatTimestamp, timestampAccessibilityLabel } from "../../plugin/client/format-timestamp.ts";
+export { WorktreesCard } from "../../plugin/client/cards/worktrees.tsx";

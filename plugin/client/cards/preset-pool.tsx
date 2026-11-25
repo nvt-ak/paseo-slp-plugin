@@ -7,7 +7,7 @@ import { FAMILY_LABEL } from '../../shared/runtime/families.ts';
 import { isAutomaticEffort } from '../../shared/runtime/peer-presets.ts';
 import { catalogScope, newCustomPreset, thinkingOptionsFor } from '../manager-state.ts';
 import type { PeerSeatForm } from '../manager-state.ts';
-import { Badge, Button, Card, CheckRow, ChipSelect, Collapse, Field, OptionPicker, SwitchRow, styles } from '../ui-kit.tsx';
+import { Button, CheckRow, ChipSelect, Collapse, Field, OptionPicker, SwitchRow, styles } from '../ui-kit.tsx';
 import type { Colors } from '../ui-kit.tsx';
 import type { PeerPoolCardState } from './peer-pool.tsx';
 
@@ -33,8 +33,8 @@ export function DefaultPresetControls({ colors, pool }: { colors: Colors; pool: 
   </View>;
 }
 
-export function PresetPoolCard({ colors, pool, availableFamilies, catalogs, retryCatalog, retryFeatureSet }: {
-  colors: Colors; pool: PeerPoolCardState; availableFamilies: readonly FamilyName[];
+export function PresetPoolCard({ colors, compact, pool, availableFamilies, catalogs, retryCatalog, retryFeatureSet }: {
+  colors: Colors; compact: boolean; pool: PeerPoolCardState; availableFamilies: readonly FamilyName[];
   catalogs: Partial<Record<string, CatalogResult>>;
   retryCatalog(family: FamilyName, role: 'peer'): Promise<unknown>;
   retryFeatureSet(key: string): Promise<unknown>;
@@ -44,8 +44,15 @@ export function PresetPoolCard({ colors, pool, availableFamilies, catalogs, retr
   const migration = pool.poolData?.pool?.version === 1;
   const edit = <K extends keyof PeerSeatForm>(index: number, key: K, value: PeerSeatForm[K]) => pool.updatePool(form => ({ ...form,
     seats: form.seats.map((seat, i) => i === index ? { ...seat, [key]: value } : seat) }));
-  return <Card colors={colors} title="Peer pool" subtitle="Five starter presets, or add your own. You configure models; Lead / Jev chooses a preset and supported effort for the assignment."
-    trailing={<Badge colors={colors} label={pool.poolDirty ? 'Unsaved changes' : pool.poolData?.pool ? 'Saved pool' : 'Unsaved starter presets'} tone={pool.poolDirty ? 'draft' : 'neutral'} />}>
+  return <View style={styles.poolSurface}>
+    <View style={[styles.poolSummaryRail, { backgroundColor: colors.surface1 }]}>
+      <Text style={[styles.checkTitle, { color: colors.foreground }]}>{pool.poolData?.pool ? 'Saved preset pool' : 'Unsaved starter presets'}</Text>
+      <View style={styles.chipRow}>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}><Text style={{ color: colors.foreground, fontWeight: '700' }}>{pool.poolForm.seats.length}</Text> presets</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}><Text style={{ color: colors.foreground, fontWeight: '700' }}>{pool.poolForm.seats.filter(seat => seat.enabled).length}</Text> enabled</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{pool.poolDirty ? 'Unsaved changes' : 'Draft matches saved pool'}</Text>
+      </View>
+    </View>
     {pool.poolReadError || pool.poolData?.error ? <Text style={{ color: colors.statusWarning }}>{pool.poolReadError ?? pool.poolData?.error}</Text> : null}
     {pool.poolData !== null && !pool.fresh ? <Text style={{ color: colors.foregroundMuted }}>Refreshing pool; previous data is read-only.</Text> : null}
     {pool.poolError ? <Text accessibilityLiveRegion="polite" style={{ color: colors.statusWarning }}>{pool.poolError.message}</Text> : null}
@@ -56,10 +63,26 @@ export function PresetPoolCard({ colors, pool, availableFamilies, catalogs, retr
       <Button colors={colors} label="Copy original v1 backup" onPress={() => { void pool.copyStoredV1(); }} disabled={pool.poolBusy} />
       <Button colors={colors} label="Cancel migration preview" onPress={pool.cancelPresetMigration} disabled={pool.poolBusy} />
     </View> : null}
-    <DefaultPresetControls colors={colors} pool={pool} />
     {pool.poolDefaultsDraft ? <Text style={{ color: colors.foreground }}>5 default presets are ready to configure. Choose a provider and model, then enable the presets you want before saving.</Text> : null}
     {pool.canImportLegacy ? <Button colors={colors} label="Import legacy pool instead" onPress={pool.importLegacyPool} disabled={disabled} /> : null}
-    <Field colors={colors} label="Pool policy" value={pool.poolForm.policy} onChangeText={policy => pool.updatePool(form => ({ ...form, policy }))} disabled={disabled} multiline />
+    <View style={[styles.poolWorkbenchGrid, compact && styles.poolWorkbenchGridCompact]}>
+      <View style={[styles.poolPolicyRail, compact && styles.poolPolicyRailCompact, { backgroundColor: colors.surface1 }]}>
+        <View style={{ gap: 3 }}>
+          <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Routing policy</Text>
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Rules and fallback shared by every preset.</Text>
+        </View>
+        <Field colors={colors} label="Pool policy" value={pool.poolForm.policy} onChangeText={policy => pool.updatePool(form => ({ ...form, policy }))} disabled={disabled} multiline />
+        <SwitchRow colors={colors} title="Quota fallback" hint="One designated option, one authorized attempt; runtime rules and assignment constraints still apply."
+          checked={pool.poolForm.quotaFallbackEnabled} onToggle={value => pool.updatePool(form => ({ ...form, quotaFallbackEnabled: value }))} disabled={disabled} />
+        {pool.poolForm.quotaFallbackEnabled ? <ChipSelect colors={colors} value={pool.poolForm.quotaFallbackId} options={[{ label: 'No designated fallback', value: '' }, ...pool.poolForm.seats.map(s => ({ value: s.id, label: s.displayName || s.id }))]}
+          onChange={pool.setFallbackId} disabled={disabled} /> : null}
+        <DefaultPresetControls colors={colors} pool={pool} />
+      </View>
+      <View style={styles.poolRoster}>
+        <View style={styles.poolRosterHead}>
+          <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Preset roster</Text>
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Open one preset to edit</Text>
+        </View>
     {pool.poolForm.seats.length === 0 ? <Text style={{ color: colors.foregroundMuted }}>No presets. An empty saved pool intentionally blocks Peer formation.</Text> : null}
     {pool.poolForm.seats.map((seat, index) => {
       const catalog = seat.family ? catalogs[catalogScope(seat.family, 'peer')] : undefined;
@@ -68,7 +91,7 @@ export function PresetPoolCard({ colors, pool, availableFamilies, catalogs, retr
       const storedEfforts = seat.allowedEfforts?.filter(id => !efforts.some(e => e.id === id)) ?? [];
       const features = pool.featureDefsForSeat(seat);
       const toggle = () => pool.setOpenSeat(pool.openSeat === index ? null : index);
-      return <Collapse key={seat.uid} colors={colors} title={seat.displayName || 'Unnamed preset'}
+      return <Collapse key={seat.uid} colors={colors} appearance="inline" title={seat.displayName || 'Unnamed preset'}
         subtitle={seat.enabled ? `${seat.family || 'No provider'} / ${seat.model || 'No model'}` : 'Disabled'} open={pool.openSeat === index} onToggle={toggle}>
         <Field colors={colors} label="Preset name" value={seat.displayName ?? ''} onChangeText={value => edit(index, 'displayName', value)} disabled={disabled} />
         <Field colors={colors} label="When to use" hint="Lead / Jev reads your description. Edit in any language; the preset name is not a fixed routing class."
@@ -150,19 +173,22 @@ export function PresetPoolCard({ colors, pool, availableFamilies, catalogs, retr
       </Collapse>;
     })}
     <Button colors={colors} label="Add preset" onPress={() => { pool.updatePool(form => ({ ...form, seats: [...form.seats, newCustomPreset(form.seats.map(s => s.id))] })); pool.setOpenSeat(pool.poolForm.seats.length); }} disabled={disabled} />
-    <SwitchRow colors={colors} title="Quota fallback" hint="One designated option, one authorized attempt; runtime rules and assignment constraints still apply."
-      checked={pool.poolForm.quotaFallbackEnabled} onToggle={value => pool.updatePool(form => ({ ...form, quotaFallbackEnabled: value }))} disabled={disabled} />
-    <ChipSelect colors={colors} value={pool.poolForm.quotaFallbackId} options={[{ label: 'No designated fallback', value: '' }, ...pool.poolForm.seats.map(s => ({ value: s.id, label: s.displayName || s.id }))]}
-      onChange={pool.setFallbackId} disabled={disabled} />
-    {'error' in pool.poolBuild ? <Text accessibilityLiveRegion="polite" style={{ color: colors.statusWarning }}>{pool.poolBuild.error}</Text> : null}
-    <View style={styles.chipRow}>
-      <Button colors={colors} kind="primary" label={pool.poolSaving ? 'Saving…' : migration ? 'Save conversion to v2' : 'Save pool'} onPress={() => { void pool.savePeerPool(); }} disabled={disabled || !pool.poolDiffers || 'error' in pool.poolBuild} />
-      <Button colors={colors} label="Copy pool JSON" onPress={() => { void pool.copyPoolJson(); }} disabled={disabled || 'error' in pool.poolBuild} />
-      <Button colors={colors} label={pool.poolReloading ? 'Reloading…' : 'Reload'} onPress={() => pool.requestReload('footer')} disabled={pool.poolBusy} />
+      </View>
     </View>
-    {pool.poolReloadConfirm ? <View style={styles.chipRow}><Button colors={colors} label="Keep current edits" onPress={() => pool.setPoolReloadConfirm(null)} />
-      <Button colors={colors} label="Discard changes and Reload" onPress={() => { pool.setPoolReloadConfirm(null); void pool.reloadPeerPool(); }} /></View> : null}
-    {pool.poolSaved ? <Text accessibilityLiveRegion="polite" style={{ color: colors.statusSuccess }}>Pool saved.</Text> : null}
-    {pool.poolCopied ? <Text accessibilityLiveRegion="polite" style={{ color: colors.statusSuccess }}>JSON copied.</Text> : null}
-  </Card>;
+    {'error' in pool.poolBuild ? <Text accessibilityLiveRegion="polite" style={{ color: colors.statusWarning }}>{pool.poolBuild.error}</Text> : null}
+    <View style={[styles.poolActionBar, { backgroundColor: colors.surface1 }]}>
+      <View style={[styles.cardHeadRow, { justifyContent: 'space-between' }]}>
+        <View style={styles.chipRow}>
+          <Button colors={colors} kind="primary" label={pool.poolSaving ? 'Saving…' : migration ? 'Save conversion to v2' : 'Save pool'} onPress={() => { void pool.savePeerPool(); }} disabled={disabled || !pool.poolDiffers || 'error' in pool.poolBuild} />
+          <Button colors={colors} label="Copy pool JSON" onPress={() => { void pool.copyPoolJson(); }} disabled={disabled || 'error' in pool.poolBuild} />
+          <Button colors={colors} label={pool.poolReloading ? 'Reloading…' : 'Reload'} onPress={() => pool.requestReload('footer')} disabled={pool.poolBusy} />
+        </View>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>One save for the whole pool</Text>
+      </View>
+      {pool.poolReloadConfirm ? <View style={styles.chipRow}><Button colors={colors} label="Keep current edits" onPress={() => pool.setPoolReloadConfirm(null)} />
+        <Button colors={colors} label="Discard changes and Reload" onPress={() => { pool.setPoolReloadConfirm(null); void pool.reloadPeerPool(); }} /></View> : null}
+      {pool.poolSaved ? <Text accessibilityLiveRegion="polite" style={{ color: colors.statusSuccess }}>Pool saved.</Text> : null}
+      {pool.poolCopied ? <Text accessibilityLiveRegion="polite" style={{ color: colors.statusSuccess }}>JSON copied.</Text> : null}
+    </View>
+  </View>;
 }

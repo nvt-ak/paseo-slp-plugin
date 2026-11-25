@@ -107,6 +107,8 @@ The plugin owns color roles, not color values. Every value comes from the active
 
 Manager content is capped at 1180px and pairs a 168px navigation rail with a flexible page column on wide layouts. The standard vertical rhythm is 14–16px. Overview begins with a statement/evidence split, a contiguous four-cell metric rail, then an attention/configuration pair.
 
+Profiles, Peer Pool, Custom, Routing / Jev, Supervision and Maintenance use open workbenches instead of card stacks. Profiles compares Supervisor and Lead across a single divided plane. Peer Pool places a quiet 280px policy rail beside a flexible roster. Custom places connection prerequisites in a quiet rail beside a model-catalog dock. Routing / Jev separates draft controls from the saved connection and redacted routing evidence. Supervision places monitoring policy beside recent findings. Maintenance separates read-only runtime identity from guarded mutation controls. Compact layouts stack each rail above its work area. Selected seats or presets gain a tonal fill, while hairlines—not nested containers—separate adjacent rows.
+
 Compact layouts replace the rail with the host section selector, stack the statement and evidence blocks, turn the evidence divider horizontal, and stack the two Overview columns. Lists and metric rails wrap naturally rather than relying on hover-only disclosure.
 
 **The Ten-Second Order Rule.** Overall health comes first, followed by attention, runtime and binding, tool reliability, then workspace configuration.
@@ -142,6 +144,53 @@ Controls use gently curved 10px corners, general cards use 12px, compact navigat
 - **Shadow Strategy:** None.
 - **Border:** One-pixel host border or semantic status border where meaning requires it.
 - **Internal Padding:** 16px standard; 20–24px for Overview regions with stronger hierarchy.
+
+### Peer Pool Workbench
+
+- **Policy Rail:** `surface1` fill, 10px radius and no structural border. It owns pool policy, quota fallback and starter-preset controls.
+- **Roster:** Open content plane with a typography-led heading. Seats and presets are separated by one-pixel horizontal rules; the active editor uses a quiet tonal fill instead of a thicker outline.
+- **Summary / Actions:** A compact tonal summary precedes the workbench and one shared tonal action bar closes it. Save and Reload always apply to the whole pool.
+- **Responsive:** Wide layouts keep policy and roster side by side. Compact layouts stack them without changing control order, draft state or save semantics.
+- **Exceptions:** Validation, conflict and destructive confirmation regions may retain complete semantic borders because the boundary carries safety meaning.
+
+### Custom Provider Workbench
+
+- **Readiness Bar:** One tonal bar states the next required action in plain language and carries the textual Ready or Setup required badge.
+- **Connection Rail:** `surface1` fill, 10px radius and no structural border. Endpoint and write-only credential remain separate groups divided by one hairline; each group keeps its own state and action.
+- **Catalog Dock:** An open ruled plane gives model count, endpoint/credential/catalog facts and Refresh models the dominant space. Discovery errors use a semantic tint without nesting another bordered card.
+- **Responsive:** Wide layouts use a 400px connection rail beside the flexible dock. Compact layouts stack connection above catalog while preserving endpoint → credential → refresh order.
+
+### Routing / Jev Workbench
+
+- **Decision Status:** One tonal bar explains whether Jev is configured and bounded routing is armed; compact badges carry Jev, routing and credential states without a metric-card grid.
+- **Control Rail:** A 400px `surface1` rail owns the provider draft, model, endpoint, master toggle, routing capability and the single Apply action. Draft language never presents unsaved values as live configuration.
+- **Saved Connection Dock:** A flexible ruled plane owns saved provider facts, write-only credential actions and connection testing. These actions stay explicitly bound to the saved provider.
+- **Routing Evidence:** Process-local redacted observations follow on their own ruled plane. Times use the shared local formatter and retain exact ISO values in accessibility labels.
+- **Responsive:** Wide layouts place controls beside the saved connection; compact layouts stack them in the same configure → apply → credential → test order.
+
+### Supervision Workbench
+
+- **Status Bar:** One tonal statement combines Jev readiness, capability state, Lead scope and finding count. It keeps the limitation that findings are review signals, not acceptance decisions.
+- **Policy Rail:** A 420px `surface1` rail owns consent, coverage, response, Supervisor selection, advanced thresholds, disclosure and the shared save/reload action. Semantic error and consent boundaries may retain full borders.
+- **Long Lead Lists:** Wide layouts cap the active-Lead list at 420px and give that list its own visible scroll region, keeping response, disclosure and save controls reachable. Compact layouts avoid nested scrolling and let the list flow with the page.
+- **Findings Desk:** A flexible ruled plane surfaces findings, clean checks, work in progress and unassessed coverage before technical detail. Finding rows use hairline separators; timestamps use the shared local formatter.
+- **Responsive:** Wide layouts keep policy and evidence side by side. Compact layouts stack policy above evidence without changing consent or save semantics.
+
+### Maintenance Workbench
+
+- **Runtime Status:** One tonal bar states runtime and binding health. Pending operations remain explicit and retain their tracked operation ID outside the workbench.
+- **Evidence Dock:** A flexible ruled plane shows canonical daemon home, active and packaged candidate hashes, binding state and last verification. It is read-only and never grants mutation authority.
+- **Guarded Control Rail:** A 420px `surface1` rail owns both required authority confirmations and the primary Activate / Apply / Update action. The dominant action remains disabled until the fresh-status and confirmation gates pass.
+- **Progressive Risk:** Executable overrides and Recovery / Deactivation are inline disclosures below the normal action. Deactivation keeps its restoration, retained-runtime and removal notices beside the danger action.
+- **Responsive:** Wide layouts keep evidence beside controls. Compact layouts stack evidence above controls without changing confirmation, operation-ID or CAS semantics.
+
+### Worktree Operations Index
+
+- **Scope Bar:** One tonal bar states the active worktree count and makes selected-host scope explicit. It never implies cross-host coverage or includes archived records.
+- **Filter Rail:** A 280px `surface1` rail owns free-text search and lifecycle filters. Search covers workspace title, project, branch and path; lifecycle retains distinct active, done and failed views.
+- **Inventory Desk:** A flexible ruled plane lists each worktree as project → branch → path, followed by textual lifecycle and change counts. Wide layouts cap the list at 560px; compact layouts let it flow with the page.
+- **Lifecycle Actions:** Open uses Paseo workspace navigation. Archive uses the Paseo SDK only, requires a confirmation, and stays unavailable while a worktree is running, waiting for input, needs attention or is already archiving.
+- **Ownership Boundary:** SLP does not shell out to Git, create a second worktree registry or infer missing host state. Paseo owns listing, navigation, archive behavior and client-state updates.
 
 ### Inputs / Fields
 

@@ -58,7 +58,6 @@ import type { Colors, ControlState } from "../ui-kit.tsx";
 import {
   Badge,
   Button,
-  Card,
   CheckRow,
   ChipSelect,
   Collapse,
@@ -630,7 +629,7 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
   retryFeatureSet: (key: string) => Promise<unknown>;
   scrollFocusNode: (node: unknown, focus?: boolean) => void;
 }) {
-  if (pool.poolForm.version === 2) return <PresetPoolCard colors={colors} pool={pool} availableFamilies={availableFamilies} catalogs={catalogs} retryCatalog={retryCatalog} retryFeatureSet={retryFeatureSet} />;
+  if (pool.poolForm.version === 2) return <PresetPoolCard colors={colors} compact={compact} pool={pool} availableFamilies={availableFamilies} catalogs={catalogs} retryCatalog={retryCatalog} retryFeatureSet={retryFeatureSet} />;
   const {
     poolData,
     poolForm,
@@ -691,22 +690,7 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
     copyPoolJson,
   } = pool;
   return (
-        <Card
-          colors={colors}
-          title="Peer pool"
-          subtitle="User-scope Peer seats. Bound desk selection is resolved server-side, or returns options for an independent Lead choice. Supervisor and Lead use their saved profiles."
-          // Draft-state badge beside the card title (mockup dirty-badge):
-          // amber while edits are unsaved, else the saved/absent state.
-          trailing={
-            poolDirty ? (
-              <Badge colors={colors} label="Unsaved changes" tone="draft" />
-            ) : poolData?.pool != null ? (
-              <Badge colors={colors} label="Saved pool" tone="good" />
-            ) : (
-              <Badge colors={colors} label="No saved pool" />
-            )
-          }
-        >
+        <View style={styles.poolSurface}>
           {poolData?.pool?.version === 1 ? <View style={styles.field}>
             <LegacyPeerPoolNotice colors={colors} />
             <Button colors={colors} label="Preview preset migration" onPress={pool.previewPresetMigration} disabled={poolLocked || poolDirty} />
@@ -752,7 +736,7 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
            // OVERLAPPING count (a conflicted seat is also enabled or
            // disabled), not a third bucket.
           poolData !== null ? (
-            <View style={[styles.field, { borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 12 }]}>
+            <View style={[styles.poolSummaryRail, { backgroundColor: colors.surface1 }]}>
               <View style={[styles.cardHeadRow, { justifyContent: "space-between" }]}>
                 <Text style={[styles.checkTitle, { color: colors.foreground }]}>
                   {poolData.pool != null
@@ -871,19 +855,53 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
               ~/.paseo/slp-routing.json exists but is not a valid pool: {poolData.legacyError}
             </Text>
           ) : null}
-          <Field
-            colors={colors}
-            label="Pool policy"
-            hint="Who maintains this pool and the budget boundary — shown to the Lead"
-            value={poolForm.policy}
-            onChangeText={text => updatePool(form => ({ ...form, policy: text }))}
-            placeholder="Human maintains model suitability and quota…"
-            disabled={poolLocked}
-            multiline
-          />
+          <View style={[styles.poolWorkbenchGrid, compact && styles.poolWorkbenchGridCompact]}>
+            <View style={[styles.poolPolicyRail, compact && styles.poolPolicyRailCompact, { backgroundColor: colors.surface1 }]}>
+              <View style={{ gap: 3 }}>
+                <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Routing policy</Text>
+                <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Rules that govern every seat in this pool.</Text>
+              </View>
+              <Field
+                colors={colors}
+                label="Pool policy"
+                hint="Who maintains this pool and the budget boundary — shown to the Lead"
+                value={poolForm.policy}
+                onChangeText={text => updatePool(form => ({ ...form, policy: text }))}
+                placeholder="Human maintains model suitability and quota…"
+                disabled={poolLocked}
+                multiline
+              />
+              <View style={styles.field}>
+                <SwitchRow
+                  colors={colors}
+                  checked={poolForm.quotaFallbackEnabled}
+                  onToggle={next => updatePool(form => ({ ...form, quotaFallbackEnabled: next }))}
+                  title="Quota fallback"
+                  hint="Retry once on one designated seat. A repeated quota error reports BLOCKED."
+                  disabled={poolLocked}
+                />
+                {poolForm.quotaFallbackEnabled ? (
+                  poolForm.seats.length === 0 ? (
+                    <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Add a seat before choosing a fallback.</Text>
+                  ) : (
+                    <>
+                      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Designated fallback seat</Text>
+                      <ChipSelect<string>
+                        colors={colors}
+                        value={poolForm.quotaFallbackId}
+                        options={poolForm.seats.map(seat => ({ label: seat.id || "(unnamed seat)", value: seat.id }))}
+                        onChange={setFallbackId}
+                        disabled={poolLocked}
+                      />
+                    </>
+                  )
+                ) : null}
+              </View>
+            </View>
+            <View style={styles.poolRoster}>
           {poolForm.seats.length > 0 ? (
-            <View style={[styles.cardHeadRow, { justifyContent: "space-between" }]}>
-              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Seats · draft order</Text>
+            <View style={styles.poolRosterHead}>
+              <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Seat roster</Text>
               <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Enable only when configured</Text>
             </View>
           ) : null}
@@ -963,19 +981,18 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
               <View
                 key={seat.uid}
                 ref={node => { seatRowRefs.current.set(index, node); }}
-                style={[styles.roleBox, { borderColor: conflict ? colors.statusDanger : open ? colors.accent : colors.border }, open && { borderWidth: 2, padding: 11 }]}
+                style={[
+                  styles.poolSeatRow,
+                  { borderTopColor: conflict ? colors.statusDanger : colors.border },
+                  open && styles.poolSeatRowOpen,
+                  open && { backgroundColor: colors.surface1 },
+                ]}
               >
                 {/* .seat.open — the accent border above plus the accent-tinted
                     header row (surface2 fill + accent bottom rule). */}
                 <View style={[
                   { flexDirection: "row", alignItems: "center", gap: 10 },
-                  open && {
-                    backgroundColor: colors.surface2,
-                    marginTop: -11, marginHorizontal: -11,
-                    paddingTop: 11, paddingHorizontal: 11, paddingBottom: 10,
-                    borderTopLeftRadius: 7, borderTopRightRadius: 7,
-                    borderBottomWidth: 1, borderBottomColor: colors.accent,
-                  },
+                  open && { paddingBottom: 4 },
                 ]}>
                   <Pressable
                     onPress={() => setSeatEnabled(index)(!seat.enabled)}
@@ -1711,43 +1728,7 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
               disabled={poolLocked}
             />
           )}
-          {// §7.4.C quota fallback — the wave-6 contract: ONE designated
-           // option, one retry, no ordering. The mockup's multi-select +
-           // order numbers predate wave 6 and are deliberately not ported.
-          }
-          <View style={styles.field}>
-            <SwitchRow
-              colors={colors}
-              checked={poolForm.quotaFallbackEnabled}
-              onToggle={next => updatePool(form => ({ ...form, quotaFallbackEnabled: next }))}
-              title="Quota fallback"
-              hint="Designate one pool seat. On a quota error the Lead retries once on that seat — a repeated quota error or an unavailable target reports BLOCKED; no retry loop."
-              disabled={poolLocked}
-            />
-            {poolForm.quotaFallbackEnabled ? (
-              poolForm.seats.length === 0 ? (
-                <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
-                  Add seats before designating a fallback option.
-                </Text>
-              ) : (
-                <>
-                  <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-                    Designated fallback seat:
-                  </Text>
-                  <ChipSelect<string>
-                    colors={colors}
-                    value={poolForm.quotaFallbackId}
-                    options={poolForm.seats.map(seat => ({ label: seat.id || "(unnamed seat)", value: seat.id }))}
-                    onChange={setFallbackId}
-                    disabled={poolLocked}
-                  />
-                  <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-                    Retry exactly once on the designated seat — the source seat and a
-                    target sharing the exhausted quota are not viable fallbacks.
-                  </Text>
-                </>
-              )
-            ) : null}
+            </View>
           </View>
           {"error" in poolBuild ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1784,7 +1765,7 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
               is re-read.
             </Text>
           ) : null}
-          <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, gap: 8 }}>
+          <View style={[styles.poolActionBar, { backgroundColor: colors.surface1 }]}>
             <View style={[styles.cardHeadRow, { justifyContent: "space-between" }]}>
               <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
                 <Button
@@ -1832,6 +1813,6 @@ export function PeerPoolCard({ colors, target, compact, statusView, jev, pool, a
               </View>
             ) : null}
           </View>
-        </Card>
+        </View>
   );
 }

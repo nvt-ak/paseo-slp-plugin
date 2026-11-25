@@ -3,6 +3,7 @@ import type { PluginScreenParams } from "@getpaseo/plugin/client";
 export const MANAGER_SCREEN_ID = "manager";
 export const MANAGER_SECTIONS = [
   { id: "overview", label: "Overview", glyph: "⌂", group: "Workspace", description: "Runtime health, active binding and configuration at a glance." },
+  { id: "worktrees", label: "Worktrees", glyph: "◇", group: "Workspace", description: "Find, open and safely archive Paseo worktrees on the selected host." },
   { id: "profiles", label: "Profiles", glyph: "◎", group: "Workspace", description: "Choose the provider, model and execution settings for Supervisor and Lead." },
   { id: "pool", label: "Peer pool", glyph: "◇", group: "Workspace", description: "Build the reusable Peer presets available to Lead during formation." },
   { id: "omniroute", label: "Custom", glyph: "↗", group: "Providers", description: "Connect an OpenAI-compatible endpoint and discover its model catalog." },

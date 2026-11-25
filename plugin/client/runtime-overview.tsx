@@ -24,12 +24,12 @@ export function jevSummary(view: JevViewValue | null, readError: string | null,
 }
 
 /** Binding identity is server data, never an acceptance or activation oracle. */
-export function RuntimeIdentity({ colors, statusView, home }: {
-  colors: Colors; statusView: StatusResult | null; home: string;
+export function RuntimeIdentity({ colors, statusView, home, appearance = "card" }: {
+  colors: Colors; statusView: StatusResult | null; home: string; appearance?: "card" | "open";
 }) {
   const binding = statusView?.binding;
   const same = binding != null && binding.candidateSha256 === statusView?.embeddedCandidateSha256;
-  return <Card colors={colors} title="Runtime binding">
+  const content = <>
     <KV colors={colors} label={statusView ? "Daemon home (canonical)" : "Daemon home (awaiting inspection)"}
       value={statusView?.target.daemonHome ?? (home || "Not detected — open Maintenance to enter a home.")} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
@@ -58,5 +58,13 @@ export function RuntimeIdentity({ colors, statusView, home }: {
     <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
       Runtime state and binding verification do not establish project acceptance.
     </Text>
-  </Card>;
+  </>;
+  if (appearance === "open") return <View style={styles.runtimeIdentityOpen}>
+    <View style={styles.customSectionHeading}>
+      <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Runtime & binding</Text>
+      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Read-only identity for the selected daemon and packaged candidate.</Text>
+    </View>
+    {content}
+  </View>;
+  return <Card colors={colors} title="Runtime binding">{content}</Card>;
 }
