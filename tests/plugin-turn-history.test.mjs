@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readTurnHistory } from '../plugin/server/turn-history.ts';
+import { readTurnHistory, readTurnHistoryObservation } from '../plugin/server/turn-history.ts';
 
 const event = (over = {}) => ({ agent: { id: 'peer', provider: 'slp-codex-peer', parentAgentId: 'lead', workspaceId: null, cwd: '/tmp', title: null },
   turnId: 'ended', outcome: { kind: 'completed' }, timeline: [], ...over });
@@ -70,4 +70,23 @@ test('rejection, bounded timeout and abort leave history unverified without retr
   assert.equal(await pending, null);
   assert.equal(await readTurnHistory(event(), api(page(), calls), controller.signal), null);
   assert.equal(calls.length, 1);
+});
+
+test('detailed history observations preserve a safe evidence-gap reason', async () => {
+  assert.deepEqual(
+    await readTurnHistoryObservation(event({ turnId: null }), api(page())),
+    { state: 'gap', reason: 'missing-turn-id' },
+  );
+  assert.deepEqual(
+    await readTurnHistoryObservation(event(), { agents: { ref: () => ({}) } }),
+    { state: 'gap', reason: 'history-unavailable' },
+  );
+  assert.deepEqual(
+    await readTurnHistoryObservation(event(), api(page({ error: 'secret upstream detail' }))),
+    { state: 'gap', reason: 'page-error' },
+    'raw history errors are never propagated into telemetry',
+  );
+  const observed = await readTurnHistoryObservation(event(), api(page()));
+  assert.equal(observed.state, 'observed');
+  assert.deepEqual(observed.event.timeline.map(item => item.text), ['brief']);
 });

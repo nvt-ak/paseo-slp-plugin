@@ -238,6 +238,11 @@ from the freshly measured candidate and disclose missing context. See
 External trackers and project-specific automation belong to your workspace/harness. The plugin
 uses its own desk and does not add a tracker card, tracker RPC or tracker session instructions.
 
+For managed `slp-*` agents, the plugin also keeps a bounded, redacted
+[local tool-failure aggregate](docs/operations.md#local-tool-failure-telemetry).
+It records failure categories and observation gaps outside the repository; it never stores raw
+commands, tool inputs/outputs, paths, error text, titles or host identifiers.
+
 ## Optional capabilities
 
 These capabilities are **off by default**. Configure them explicitly in the SLP manager;

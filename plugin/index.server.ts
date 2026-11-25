@@ -2,7 +2,7 @@
 // Synchronous contribution returning cleanup; the connected API arrives in
 // handlers. Lead wires the lane modules here; manager alone owns the mutation
 // mutex, state transitions and connected SDK calls.
-import { readTurnHistory } from "./server/turn-history.ts";
+import { readTurnHistoryObservation } from "./server/turn-history.ts";
 import { deliveryTimelineItem } from "./server/delivered-input.ts";
 import type { PluginServerContribution } from "@getpaseo/plugin/server";
 import { realpathSync } from "node:fs";
@@ -32,6 +32,7 @@ import { recoverLockView } from "./server/desk-recovery.ts";
 import { readRuntimePinView } from "./server/runtime-pin.ts";
 import { createDeskBridge } from "./server/desk-bridge.ts";
 import { createRoutingObservability } from "./server/routing-observability.ts";
+import { createToolFailureTelemetry } from "./server/tool-failure-telemetry.ts";
 import { getWorkspaceWorkflow } from "./shared/workflow-view.ts";
 import { readWorkspaceWorkflow } from "./server/workflow-view.ts";
 import type { TaskHostApi } from "./server/desk-task-execution-host.ts";
@@ -114,6 +115,7 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   // context's connected SDK. An unverifiable served home leaves the observer
   // inert (shadow = null).
   let observer: SupervisionObserver | null = null;
+  let toolFailureTelemetry: ReturnType<typeof createToolFailureTelemetry> | null = null;
   try {
     const served = detectDaemonHome();
     // Inert unless the served home is VERIFIED: a default-guessed home would
@@ -126,9 +128,18 @@ export default function contribute(server: Parameters<PluginServerContribution>[
         "config.json must be a regular file, not a link",
       );
       observer = createSupervisionObserver({ stableRoot: binding.stableRoot });
+      try {
+        toolFailureTelemetry = createToolFailureTelemetry({ stableRoot: binding.stableRoot });
+      } catch {
+        // Telemetry is best-effort and must never break Desk delivery or
+        // supervision. Corrupt state fails closed inside the telemetry
+        // module; do not include the raw error because it may carry a path.
+        console.warn("[paseo-slp] local tool-failure telemetry is unavailable");
+      }
     }
   } catch {
     observer = null;
+    toolFailureTelemetry = null;
   }
   const supervision = createSupervisionState({
     shadow: stableRoot => observer?.shadow(stableRoot) ?? null,
@@ -278,20 +289,34 @@ export default function contribute(server: Parameters<PluginServerContribution>[
     noteTaskApi(paseo);
     deskBridge.notePaseo(paseo);
     if (!OWNED_PROVIDER_ID_RE.test(event.agent.provider)) return;
-    const observed = await readTurnHistory(event, paseo, signal);
-    if (observed === null) return;
+    const observed = await readTurnHistoryObservation(event, paseo, signal);
+    if (observed.state === "gap") {
+      try { toolFailureTelemetry?.recordHistoryGap(event, observed.reason); }
+      catch { console.warn("[paseo-slp] failed to record a tool-failure evidence gap"); }
+      return;
+    }
+    try { toolFailureTelemetry?.recordTurnEnd(observed.event); }
+    catch { console.warn("[paseo-slp] failed to record local tool-failure telemetry"); }
     return deskBridge.taskTurnEnded({
       agentId: event.agent.id, ...(event.turnId === null ? {} : { turnId: event.turnId }), outcome: event.outcome.kind,
-      timeline: observed.timeline.map(deliveryTimelineItem),
+      timeline: observed.event.timeline.map(deliveryTimelineItem),
     });
   });
   // A resumed ACP turn can dispatch Desk tools before an RPC, create hook,
   // session_open or turn_ended handler has supplied this process's SDK slot.
   // Keep this unconditional and independent of the optional observer; it
   // stashes host identity context only and never marks plugin-RPC evidence.
-  const offDeskContextStart = server.on("agent.turn_started", (_event, { paseo }) => {
+  const offDeskContextStart = server.on("agent.turn_started", (event, { paseo }) => {
     noteTaskApi(paseo);
     deskBridge.notePaseo(paseo);
+    if (!OWNED_PROVIDER_ID_RE.test(event.agent.provider)) return;
+    try { toolFailureTelemetry?.recordTurnStart(event); }
+    catch { console.warn("[paseo-slp] failed to start local tool-failure telemetry"); }
+  });
+  const offTelemetryClose = toolFailureTelemetry === null ? null : server.on("agent.closed", event => {
+    if (!OWNED_PROVIDER_ID_RE.test(event.agent.provider)) return;
+    try { toolFailureTelemetry?.recordAgentClose(event); }
+    catch { console.warn("[paseo-slp] failed to record a tool-failure evidence gap"); }
   });
   // Observer lifecycle hooks — synchronous capture only; every async step
   // (refresh, Jev HTTP, ring write, notify delivery) runs on the observer's
@@ -310,6 +335,7 @@ export default function contribute(server: Parameters<PluginServerContribution>[
     offDeskRevoke();
     offTaskEnded();
     offDeskContextStart();
+    offTelemetryClose?.();
     offCreated?.();
     offArchived?.();
     offStarted?.();

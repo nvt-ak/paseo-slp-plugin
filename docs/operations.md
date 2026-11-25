@@ -953,6 +953,33 @@ Human re-enables it — an upgrade never widens transmission or turns on
 delivery. Live end-to-end validation and model evaluation have not run; see
 [docs/spec/supervision-integration.md](spec/supervision-integration.md).
 
+### Local tool-failure telemetry
+
+For managed `slp-*` agents, a plugin instance serving a verified `PASEO_HOME`
+automatically maintains `<daemonHome>/slp-runtime/state/tool-failure-telemetry.json`.
+This plugin-owned file is atomic, mode `0600`, bounded to recent incidents and
+evidence gaps, and is never written into the project repository. The invariant
+belongs to the plugin because only the host lifecycle and exact turn timeline can
+observe tool results; protocol and repository harnesses cannot reconstruct a
+missing callback reliably.
+
+The aggregate counts failed calls by a small allowlist of categories
+(`process-spawn-enoent`, `nonzero-exit`, `timeout`, `permission`, `network`,
+`schema`, `unknown`), safe tool name and managed provider. It stores only SHA-256
+opaque keys for agent, turn and call deduplication. It does **not** store raw
+commands, inputs, outputs, working directories, error text, titles or original
+agent/turn/call identifiers. Invalid existing JSON fails closed and is not
+overwritten; telemetry failure never blocks Desk delivery.
+
+A later successful call by the same agent using the same safe tool name marks the
+newest unresolved incident as `same-agent-tool-later-success`. This is a recovery
+hint, not proof that the exact request was retried. Missing/rejected/truncated
+turn history, a new turn/close arriving before the prior end, and a persisted
+active turn found after observer restart are counted as evidence gaps instead
+of being silently treated as zero failures. A hard daemon stop can therefore
+be recognized only after the next plugin start, provided the turn-start record
+reached disk.
+
 ### Desk bridge availability
 
 The `slp_desk` stdio MCP stays alive across plugin reloads and socket outages

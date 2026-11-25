@@ -311,7 +311,8 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
     'the base Codex session is classified through its persisted configured provider',
   );
   assert.deepEqual(refreshed, ['managed-1']);
-  // Shadow-observer lifecycle hooks (Phase B) plus the P2-c desk
+  // Shadow-observer lifecycle hooks (Phase B), local failure telemetry's
+  // close-before-end gap hook, plus the P2-c desk
   // registration/revoke handlers — the desk handlers register separately on
   // the same two events, so those names appear twice.
   assert.deepEqual(
@@ -319,6 +320,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
     [
       'agent.archived',
       'agent.archived',
+      'agent.closed',
       'agent.created',
       'agent.created',
       'agent.turn_ended',
@@ -337,6 +339,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
     [
       'agent.archived',
       'agent.archived',
+      'agent.closed',
       'agent.create',
       'agent.create',
       'agent.created',

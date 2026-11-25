@@ -12,11 +12,11 @@ a "no plugin change" outcome.
 
 | Package | Pinned | Assessed | Coverage | Date | Outcome |
 |---|---|---|---|---|---|
-| `@getpaseo/plugin` | 0.17.3 | 0.17.3 | Consumed lifecycle/open/create declarations, compilePlugin, targeted tests, live plugin reload; broader public diff unresolved | 2026-11-24 | Adapted timeline-free turn hooks plus 0.17 agent/create/open metadata; legacy `on`/`before` retained |
-| `@getpaseo/client` | 0.17.3 | 0.17.3 | Typecheck and installed declarations; SLP has no direct client import; broader public diff unresolved | 2026-11-24 | Pin aligned with the live daemon; no client API adopted |
-| `@getpaseo/protocol` | 0.17.3 | 0.17.3 | Consumed agent/profile types, typecheck and targeted tests; generated outbound validators not exhaustive | 2026-11-24 | Root and plugin runtime pins aligned; profile settings retain their persisted `options`/legacy `featureValues` representation |
-| `@getpaseo/server` | unpinned host; live daemon 0.17.3; CI/container parity 0.15.2 | 0.17.3 (consumed config/profile surface only) | Live status/reload plus persisted profile compatibility; no full host diff or container parity bump | 2026-11-24 | Daemon 0.17.3 qualified only for the repaired plugin load and profile transaction surface; broader host remains partial |
-| `@getpaseo/cli` | unpinned host; PATH binary 0.15.2; CI/container 0.15.2 | 0.15.2 | Version/status observation only | 2026-11-24 | Local CLI remains older than daemon and cannot invoke plugin RPCs; no CLI update in this change |
+| `@getpaseo/plugin` | 0.17.4 | 0.17.4 | Consumed lifecycle/open/create declarations, compilePlugin and targeted tests; broader public diff and live reload unresolved | 2026-11-25 | No announced consumed lifecycle contract change; legacy `on`/`before` retained for the `>=0.11.0` floor |
+| `@getpaseo/client` | 0.17.4 | 0.17.4 | Typecheck and installed declarations; SLP has no direct client import; broader public diff unresolved | 2026-11-25 | Pin aligned with the installed CLI/daemon release; no client API adopted |
+| `@getpaseo/protocol` | 0.17.4 | 0.17.4 | Consumed agent/profile/timeline types, typecheck and targeted tests; generated outbound validators not exhaustive | 2026-11-25 | Root and plugin runtime pins aligned; no persisted schema change adopted |
+| `@getpaseo/server` | unpinned host; observed daemon 0.17.4; CI/container parity 0.15.2 | 0.17.4 (release-note and consumed-surface assessment only) | Version observation, release notes and local SDK checks; no live plugin reload, full host diff or container parity bump | 2026-11-25 | 0.17.4 notes announce UI/shell/OpenCode fixes and no consumed plugin lifecycle change; live compatibility remains unverified |
+| `@getpaseo/cli` | unpinned host; PATH binary 0.17.4; CI/container 0.15.2 | 0.17.4 | Installed version and release-note observation only | 2026-11-25 | Local CLI upgraded to 0.17.4; repository CI/container parity remains 0.15.2 |
 
 `requirements.paseo` in `plugin/paseo-plugin.json` is `>=0.11.0` for native
 screen/sidebar support on daemon and app. Keep the field present. That current
@@ -31,11 +31,16 @@ unconsumed host internals remain unassessed; subsequent syncs start at 0.10.0
 for those surfaces. No live 0.11.2, 0.12.0 or 0.14.0 daemon/plugin cutover was performed.
 Supervision fixtures were recorded on host 0.9.1 and have not been re-recorded.
 
-The 2026-11-24 sync is deliberately limited to consumed 0.17.3 surfaces. It
-does not claim a full 0.15.2→0.17.3 public diff, a CLI upgrade, container parity,
-or E2E acceptance. The full local suite has unrelated/baseline failures in Desk
-placement/task-execution and macOS `/tmp` realpath expectations; focused SDK,
-transaction, turn-history, supervision and entrypoint checks pass.
+The 2026-11-25 follow-up aligns the local SDK pins and CLI with 0.17.4. Release
+notes announce Android list, directory capitalization, archived-agent steer,
+Hermes shell-row truncation and OpenCode usage fixes; no consumed plugin
+lifecycle contract change is announced. It does not claim a complete package
+tarball diff, live plugin reload, container parity or E2E acceptance. Those
+limitations remain explicit. The full local suite on this checkout reported
+2518 passes and 375 failures (2893 tests); failures remain concentrated in the
+documented Desk placement/task-execution, bridge-availability and macOS
+`/tmp`→`/private/tmp` baseline areas. Focused SDK, entrypoint, turn-history and
+tool-telemetry tests pass.
 
 `plugin/server/config-view.ts` parses config without stripping a UTF-8 BOM,
 which daemon 0.9.2 accepts. Mirroring that behavior remains undecided; a docs
