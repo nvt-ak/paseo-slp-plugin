@@ -40,6 +40,11 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { readFileSync } from "node:fs";
 import { OperationConflict } from "../shared/contracts.ts";
 import { DESK_BRIDGE_PROTOCOL } from "../shared/enforcement.ts";
+import {
+  CODEX_ALIAS_CATALOG_FILE,
+  codexAliasCatalogBytes,
+  codexAliasCatalogDiagnostics,
+} from "./codex-alias-catalog.ts";
 import type {
   BinaryResolution,
   FamilyName,
@@ -99,6 +104,18 @@ interface LaunchManifest {
    *  shim-style (the v1 and devin-only layouts). Must be a subset of
    *  `launcherFamilies`. */
   gateFamilies?: FamilyName[];
+  /** Explicit Codex metadata for OmniRoute's room-* aliases. Optional so
+   *  launch sets published before the catalog bridge retain their exact
+   *  historical members and launcher bytes. */
+  codexAliasCatalog?: {
+    file: string;
+    sha256: string;
+    catalogBytes?: number;
+    modelCount?: number;
+    instructionsBytesPerModel?: number;
+    totalInstructionsBytes?: number;
+    automaticSkillsInstructions?: boolean;
+  };
   /** P2-d — the desk-bridge provenance pin recorded at publish: sha256 of
    *  the candidate's packaged bin/slp-desk-mcp.mjs plus the bridge protocol
    *  literal. Optional so pre-P2-d manifests still verify; a candidate that
@@ -118,7 +135,8 @@ export function launcherName(family: FamilyName, role: Role): string {
   return `slp-${family}-${role}`;
 }
 
-function buildManifest(request: LaunchSetRequest): LaunchManifest {
+function buildManifest(request: LaunchSetRequest, aliasCatalogBytes: Buffer): LaunchManifest {
+  const aliasDiagnostics = codexAliasCatalogDiagnostics(aliasCatalogBytes);
   const binaries = {} as Record<FamilyName, BinaryResolution>;
   for (const family of FAMILIES) {
     const entry = request.binaries[family];
@@ -145,6 +163,15 @@ function buildManifest(request: LaunchSetRequest): LaunchManifest {
     roles: [...ROLES],
     launcherFamilies: [...FAMILIES],
     gateFamilies: [...GATE_FAMILIES],
+    codexAliasCatalog: {
+      file: CODEX_ALIAS_CATALOG_FILE,
+      sha256: sha256(aliasCatalogBytes),
+      catalogBytes: aliasDiagnostics.catalogBytes,
+      modelCount: aliasDiagnostics.modelCount,
+      instructionsBytesPerModel: aliasDiagnostics.instructionsBytesPerModel,
+      totalInstructionsBytes: aliasDiagnostics.totalInstructionsBytes,
+      automaticSkillsInstructions: aliasDiagnostics.automaticSkillsInstructions,
+    },
   };
   // P2-d — the bridge pin is recorded at publish, inside the manifest the
   // binding's launchManifestSha256 already commits to (P2-b amend seam:
@@ -196,11 +223,17 @@ function gateLauncherScript(
   gatePath: string,
   binaryPath: string,
   family: FamilyName,
+  role: Role,
+  modelCatalogPath?: string,
 ): string {
   return (
     "#!/bin/sh\n" +
     "unset NODE_OPTIONS\n" +
     `export SLP_FAMILY_BIN=${quote(binaryPath)}\n` +
+    (modelCatalogPath === undefined
+      ? ""
+      : `export SLP_CODEX_MODEL_CATALOG_JSON=${quote(modelCatalogPath)}\n` +
+        `export SLP_CODEX_MODEL_ALIAS=${quote(`room-${role}`)}\n`) +
     // Recorded native manifests retain their exact historical script bytes.
     // Current publication never puts OpenCode in gateFamilies.
     (family === "opencode" ? "export SLP_OPENCODE_V2_ONLY=1\n" : "") +
@@ -219,7 +252,11 @@ interface PlannedFile {
  *  picks which families get files (absent = all four, the legacy layout),
  *  `gateFamilies` picks which of those are gate execs rather than shim
  *  launchers (absent = all shim). */
-function planFiles(manifest: LaunchManifest, directory: string): PlannedFile[] {
+function planFiles(
+  manifest: LaunchManifest,
+  directory: string,
+  aliasCatalogBytes?: Buffer,
+): PlannedFile[] {
   const manifestPath = join(directory, MANIFEST_NAME);
   const digest = sha256(manifestBytes(manifest));
   const shimPath = join(manifest.candidate.path, SHIM_RELATIVE_PATH);
@@ -228,6 +265,29 @@ function planFiles(manifest: LaunchManifest, directory: string): PlannedFile[] {
   const files: PlannedFile[] = [
     { name: MANIFEST_NAME, bytes: manifestBytes(manifest), mode: MANIFEST_MODE },
   ];
+  if (manifest.codexAliasCatalog !== undefined) {
+    if (aliasCatalogBytes === undefined || sha256(aliasCatalogBytes) !== manifest.codexAliasCatalog.sha256) {
+      throw new OperationConflict("RUNTIME_INTEGRITY", "OmniRoute Codex alias catalog digest differs from launch.json");
+    }
+    const diagnostics = codexAliasCatalogDiagnostics(aliasCatalogBytes);
+    for (const key of [
+      "catalogBytes",
+      "modelCount",
+      "instructionsBytesPerModel",
+      "totalInstructionsBytes",
+      "automaticSkillsInstructions",
+    ] as const) {
+      const recorded = manifest.codexAliasCatalog[key];
+      if (recorded !== undefined && recorded !== diagnostics[key]) {
+        throw new OperationConflict("RUNTIME_INTEGRITY", `OmniRoute Codex alias catalog ${key} differs from launch.json`);
+      }
+    }
+    files.push({
+      name: manifest.codexAliasCatalog.file,
+      bytes: aliasCatalogBytes,
+      mode: MANIFEST_MODE,
+    });
+  }
   for (const family of manifest.launcherFamilies ?? manifest.families) {
     for (const role of manifest.roles) {
       const bytes = gate.has(family)
@@ -236,6 +296,10 @@ function planFiles(manifest: LaunchManifest, directory: string): PlannedFile[] {
             gatePath,
             manifest.binaries[family]?.path ?? "",
             family,
+            role,
+            family === "omniroute" && manifest.codexAliasCatalog !== undefined
+              ? join(directory, manifest.codexAliasCatalog.file)
+              : undefined,
           )
         : launcherScript(manifestPath, digest, manifest.node, shimPath, family, role);
       files.push({
@@ -261,7 +325,7 @@ function parseManifest(bytes: Buffer): LaunchManifest {
   }
   if (m === null || typeof m !== "object" || Array.isArray(m)) fail("is not an object");
   if (m.schemaVersion !== 1) fail("schemaVersion is not 1");
-  const manifestKeys = ['schemaVersion', 'daemonHome', 'candidate', 'node', 'binaries', 'families', 'roles', 'launcherFamilies', 'gateFamilies', 'bridgeSha256', 'bridgeProtocolVersion'];
+  const manifestKeys = ['schemaVersion', 'daemonHome', 'candidate', 'node', 'binaries', 'families', 'roles', 'launcherFamilies', 'gateFamilies', 'codexAliasCatalog', 'bridgeSha256', 'bridgeProtocolVersion'];
   if (Object.keys(m).some(key => !manifestKeys.includes(key))) fail("contains unknown fields");
   if (typeof m.daemonHome !== "string" || !isAbsolute(m.daemonHome)) fail("daemonHome is not absolute");
   const candidate = m.candidate;
@@ -322,6 +386,26 @@ function parseManifest(bytes: Buffer): LaunchManifest {
     ) {
       fail("gateFamilies is malformed or outside launcherFamilies");
     }
+  }
+  if (
+    m.codexAliasCatalog !== undefined &&
+    (m.codexAliasCatalog === null ||
+      typeof m.codexAliasCatalog !== "object" ||
+      Array.isArray(m.codexAliasCatalog) ||
+      Object.keys(m.codexAliasCatalog).some(key => ![
+        "file", "sha256", "catalogBytes", "modelCount", "instructionsBytesPerModel",
+        "totalInstructionsBytes", "automaticSkillsInstructions",
+      ].includes(key)) ||
+      m.codexAliasCatalog.file !== CODEX_ALIAS_CATALOG_FILE ||
+      typeof m.codexAliasCatalog.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(m.codexAliasCatalog.sha256) ||
+      (["catalogBytes", "modelCount", "instructionsBytesPerModel", "totalInstructionsBytes"] as const)
+        .some(key => m.codexAliasCatalog?.[key] !== undefined &&
+          (!Number.isInteger(m.codexAliasCatalog[key]) || (m.codexAliasCatalog[key] as number) < 0)) ||
+      (m.codexAliasCatalog.automaticSkillsInstructions !== undefined &&
+        typeof m.codexAliasCatalog.automaticSkillsInstructions !== "boolean"))
+  ) {
+    fail("codexAliasCatalog is malformed");
   }
   if (
     m.bridgeSha256 !== undefined &&
@@ -436,8 +520,12 @@ async function ensurePrivateDirectory(directory: string, what: string): Promise<
   }
 }
 
-export function createLauncherBuilder(deps: { platform?: string } = {}): LauncherBuilder {
+export function createLauncherBuilder(deps: {
+  platform?: string;
+  codexAliasCatalogBytes?: () => Buffer;
+} = {}): LauncherBuilder {
   const platform = deps.platform ?? process.platform;
+  const currentAliasCatalogBytes = deps.codexAliasCatalogBytes ?? codexAliasCatalogBytes;
   const unsupported = (): never => {
     throw new OperationConflict(
       "UNSUPPORTED_PLATFORM",
@@ -508,7 +596,38 @@ export function createLauncherBuilder(deps: { platform?: string } = {}): Launche
         { path: real },
       );
     }
-    const planned = planFiles(manifest, real);
+    let recordedAliasCatalogBytes: Buffer | undefined;
+    if (manifest.codexAliasCatalog !== undefined) {
+      const catalogPath = join(real, manifest.codexAliasCatalog.file);
+      let info;
+      try {
+        info = await lstat(catalogPath);
+      } catch {
+        throw new OperationConflict("RUNTIME_INTEGRITY", `missing launch-set member ${manifest.codexAliasCatalog.file}`, {
+          path: catalogPath,
+        });
+      }
+      if (!info.isFile()) {
+        throw new OperationConflict(
+          "RUNTIME_INTEGRITY",
+          `launch-set member ${manifest.codexAliasCatalog.file} is not a regular file`,
+          { path: catalogPath },
+        );
+      }
+      recordedAliasCatalogBytes = await readFile(catalogPath);
+      if (sha256(recordedAliasCatalogBytes) !== manifest.codexAliasCatalog.sha256) {
+        throw new OperationConflict(
+          "RUNTIME_INTEGRITY",
+          "OmniRoute Codex alias catalog digest differs from launch.json",
+          { path: catalogPath },
+        );
+      }
+    }
+    // Verification is against the immutable bytes committed by this launch
+    // set, not against the catalog generator in the currently loaded plugin.
+    // Otherwise a legitimate catalog upgrade would make every historical set
+    // unverifiable before the manager could publish its replacement.
+    const planned = planFiles(manifest, real, recordedAliasCatalogBytes);
     const names = new Set(planned.map(file => file.name));
     for (const entry of await readdir(real)) {
       if (!names.has(entry)) {
@@ -520,7 +639,7 @@ export function createLauncherBuilder(deps: { platform?: string } = {}): Launche
     const files: LauncherFileValue[] = [];
     for (const file of planned) {
       await readPlanned(real, file);
-      if (file.name !== MANIFEST_NAME) {
+      if (file.mode === LAUNCHER_MODE) {
         files.push({ path: join(real, file.name), sha256: sha256(file.bytes), mode: file.mode });
       }
     }
@@ -543,7 +662,8 @@ export function createLauncherBuilder(deps: { platform?: string } = {}): Launche
     async publish(request: LaunchSetRequest): Promise<LaunchSet> {
       if (platform === "win32") unsupported();
       validateRequest(request);
-      const manifest = buildManifest(request);
+      const aliasCatalogBytes = currentAliasCatalogBytes();
+      const manifest = buildManifest(request, aliasCatalogBytes);
       const digest = sha256(manifestBytes(manifest));
       const directory = join(request.stableRoot, "launchers", digest);
       if (await pathIsDirectory(directory)) {
@@ -574,7 +694,7 @@ export function createLauncherBuilder(deps: { platform?: string } = {}): Launche
           path: staging,
         });
       }
-      const planned = planFiles(manifest, directory);
+      const planned = planFiles(manifest, directory, aliasCatalogBytes);
       for (const file of planned) {
         await writeExclusive(join(staging, file.name), file.bytes, file.mode);
       }

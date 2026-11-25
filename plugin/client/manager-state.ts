@@ -978,6 +978,13 @@ export function reconcileProblem(action: ReconcileAction, interruptedOperationId
     : `reconcile ${action} requires the interrupted operation ID`;
 }
 
+/** Exact recovery subject supplied by status. It is deliberately separate
+ * from the latest operation, which may be a later read-only inspect. */
+export function recoveryOperationId(status: StatusResult | null | undefined): string | null {
+  const id = status?.recoveryOperationId;
+  return typeof id === "string" && isOperationId(id) ? id : null;
+}
+
 // ---------------------------------------------------------------------------
 // Mandatory disclosures (quoted from spec §9/§11 — shown before any mutation)
 // ---------------------------------------------------------------------------

@@ -55,6 +55,7 @@ import {
   operationRows,
   pollDelayAfterStatus,
   reconcileProblem,
+  recoveryOperationId,
   seatManagement,
   startPatch,
   stateHint,
@@ -307,6 +308,15 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   }, [key, view.status, view.busy]);
 
   const statusView = view.status;
+  const suggestedRecoveryOperationId = recoveryOperationId(statusView);
+
+  // Bind a recovery action to the exact journal subject. The operation shown
+  // in Details may be a later inspect and selecting its text does not update
+  // this controlled form field.
+  useEffect(() => {
+    if (reconcileAction === "inspect" || interruptedId.trim() || !suggestedRecoveryOperationId) return;
+    setInterruptedId(suggestedRecoveryOperationId);
+  }, [reconcileAction, interruptedId, suggestedRecoveryOperationId]);
 
   const cache = useCatalogCache(target, key, statusView?.operation, callCatalog);
   const { catalogs, featureSets, catalogLoadingFor, featuresLoadingFor, retryCatalog, retryFeatureSet, catalogIsRefreshing, featureIsRefreshing } = cache;
@@ -991,7 +1001,9 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
           <Field
             colors={colors}
             label="Interrupted operation ID"
-            hint="Required for Complete and Restore before"
+            hint={suggestedRecoveryOperationId
+              ? `Recovery target from journal: ${suggestedRecoveryOperationId}`
+              : "Required for Complete and Restore before"}
             value={interruptedId}
             onChangeText={setInterruptedId}
             placeholder="uuid"

@@ -209,6 +209,46 @@ async function acknowledge(rig) {
   }
 }
 
+test('Maintenance prefills the exact recovery subject when Restore before is selected', async t => {
+  const recoveryId = 'be7ade94-ed29-43d1-aa94-c850cc7ad50a';
+  const rig = await managerRig(t, { params: { section: 'maintenance' } }, {}, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime({
+    state: 'RECOVERY_REQUIRED',
+    recoveryOperationId: recoveryId,
+    // A later inspect can be the displayed operation; it is not the recovery subject.
+    operation: {
+      operationId: 'bdab3655-3607-45fa-bff5-355003935de6',
+      kind: 'reconcile', phase: 'terminal', outcome: 'succeeded',
+      startedAt: '2026-11-24T08:50:00.000Z', updatedAt: '2026-11-24T08:50:01.000Z',
+      completedAt: '2026-11-24T08:50:01.000Z',
+    },
+  })));
+  const pressText = async label => {
+    let node = rig.renderer.root.findAll(candidate => candidate.type === 'Text'
+      && candidate.children.includes(label))[0];
+    while (node && typeof node.props.onPress !== 'function') node = node.parent;
+    await act(async () => node.props.onPress());
+  };
+  const pressDisclosure = async label => {
+    const node = rig.renderer.root.findAll(candidate => candidate.props.accessibilityRole === 'button'
+      && typeof candidate.props.accessibilityState?.expanded === 'boolean'
+      && candidate.findAll(child => child.type === 'Text' && child.children.includes(label)).length > 0)[0];
+    await act(async () => node.props.onPress());
+  };
+  await pressText('Exclusive configuration window');
+  await pressText('Daemon home confirmed');
+  await pressDisclosure('Advanced');
+  await pressDisclosure('Maintenance');
+  const action = rig.renderer.root.findAll(node => node.props.accessibilityRole === 'button'
+    && typeof node.props.onPress === 'function'
+    && node.findAll(child => child.type === 'Text' && child.children.includes('Restore before')).length > 0)[0];
+  await act(async () => action.props.onPress());
+  const field = rig.renderer.root.findAll(node => node.type === 'TextInput'
+    && node.props.accessibilityLabel === 'Interrupted operation ID')[0];
+  assert.equal(field.props.value, recoveryId);
+  assert.match(JSON.stringify(rig.renderer.toJSON()), new RegExp(recoveryId));
+});
+
 test('refreshing OmniRoute models republishes every profile catalog immediately', async t => {
   let models = [];
   const rig = await managerRig(t, { params: { section: 'omniroute' } }, {

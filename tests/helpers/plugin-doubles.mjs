@@ -455,6 +455,7 @@ export function makeLaunchers(hooks = {}) {
     `#!/bin/sh\nexec "${req.node.path}" "${req.candidate.runtimePath}/bin/slp-shim.mjs" "${id}"\n`;
   const manifestBytes = req => JSON.stringify({
     version: 1,
+    launcherGeneration: hooks.generation ?? 1,
     daemonHome: req.daemonHome,
     candidate: req.candidate,
     node: req.node,

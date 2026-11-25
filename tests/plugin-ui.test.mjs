@@ -41,6 +41,7 @@ import {
   pollDelayAfterStart,
   pollDelayAfterStatus,
   reconcileProblem,
+  recoveryOperationId,
   recoverPendingStart,
   familyFromProviderId,
   thinkingOptionsFor,
@@ -383,6 +384,17 @@ test('reconcile complete/restore-before require the interrupted operation id', (
   assert.match(reconcileProblem('complete', ''), /requires the interrupted operation ID/);
   assert.match(reconcileProblem('restore-before', 'not-a-uuid'), /requires the interrupted operation ID/);
   assert.equal(reconcileProblem('complete', OP_ID), null);
+});
+
+test('recovery operation id uses the explicit journal subject instead of the latest operation', () => {
+  const recoveryId = '22222222-2222-4222-8222-222222222222';
+  assert.equal(recoveryOperationId(statusView({
+    state: 'RECOVERY_REQUIRED',
+    operation: operation({ kind: 'reconcile', outcome: 'succeeded' }),
+    recoveryOperationId: recoveryId,
+  })), recoveryId);
+  assert.equal(recoveryOperationId(statusView({ recoveryOperationId: null })), null);
+  assert.equal(recoveryOperationId(statusView({ recoveryOperationId: 'invalid' })), null);
 });
 
 test('sha shortening and status helpers handle nulls', () => {

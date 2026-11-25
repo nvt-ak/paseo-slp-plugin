@@ -565,7 +565,8 @@ function writeFakeBinary(dir, family, workdir) {
   const keys = [
     'SLP_SESSION_OPEN_GRANT', 'SLP_CODEX_BIN', 'SLP_PI_BIN', 'SLP_DEVIN_BIN', 'SLP_CLAUDE_BIN',
     'SLP_RUNTIME_ROOT', 'SLP_NODE_BIN', 'SLP_DAEMON_HOME', 'PASEO_HOME', 'SLP_MANAGED_RUNTIME',
-    'PASEO_AGENT_ID', 'ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS',
+    'PASEO_AGENT_ID', 'ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'SLP_CODEX_MODEL_CATALOG_JSON',
+    'SLP_CODEX_MODEL_ALIAS',
   ];
   writeFileSync(path, `#!/bin/sh
 printf '%s\\0' "$@" > ${sq(argvCapture)}
@@ -602,6 +603,7 @@ test('launchers: legacy4 manifest bytes verify unchanged; mixed, partial and unk
   manifest.families = ['codex', 'pi', 'devin', 'claude'];
   manifest.launcherFamilies = [...manifest.families];
   manifest.gateFamilies = ['codex', 'pi', 'claude'];
+  delete manifest.codexAliasCatalog;
   delete manifest.binaries.opencode; delete manifest.binaries.antigravity; delete manifest.binaries.omniroute;
   const bytes = JSON.stringify(manifest, null, 2) + '\n';
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -635,7 +637,7 @@ test('launchers: legacy4 manifest bytes verify unchanged; mixed, partial and unk
   await assert.rejects(f.launchers.publish({ daemonHome: f.home, stableRoot: f.stableRoot, operationId: 'bad-legacy-publish', candidate: { sha256: f.sha, runtimePath: f.candidate }, node: f.node, binaries }), /missing a binaries.opencode resolution/);
 });
 
-test('launchers: publish writes manifest + 21 quoted launchers (15 gate + 6 shim), verify round-trips', async t => {
+test('launchers: publish writes manifest + catalog + 21 quoted launchers, verify round-trips', async t => {
   const f = await fixtureRuntime(t);
   assert.equal(basename(f.set.directory), f.set.launchSetSha256);
   assert.equal(f.set.launchManifestSha256, f.set.launchSetSha256);
@@ -647,8 +649,31 @@ test('launchers: publish writes manifest + 21 quoted launchers (15 gate + 6 shim
   assert.deepEqual(manifest.families.sort(), [...FAMILIES].sort());
   assert.deepEqual(manifest.launcherFamilies.sort(), [...FAMILIES].sort());
   assert.deepEqual(manifest.gateFamilies.sort(), ['antigravity', 'claude', 'codex', 'omniroute', 'pi']);
+  const catalogBytes = readFileSync(join(f.set.directory, 'omniroute-models.json'));
+  const catalog = JSON.parse(catalogBytes);
+  assert.deepEqual(manifest.codexAliasCatalog, {
+    file: 'omniroute-models.json',
+    sha256: createHash('sha256').update(catalogBytes).digest('hex'),
+    catalogBytes: catalogBytes.byteLength,
+    modelCount: 3,
+    instructionsBytesPerModel: Buffer.byteLength(catalog.models[0].model_messages.instructions_template),
+    totalInstructionsBytes: Buffer.byteLength(catalog.models[0].model_messages.instructions_template) * 3,
+    automaticSkillsInstructions: false,
+  });
+  assert.deepEqual(catalog.models.map(model => model.slug), ['room-supervisor', 'room-lead', 'room-peer']);
+  for (const model of catalog.models) {
+    assert.equal(model.context_window, 200_000);
+    assert.equal(model.max_context_window, 200_000);
+    assert.equal(model.shell_type, 'unified_exec');
+    assert.equal(model.visibility, 'none');
+    assert.ok(Buffer.byteLength(model.model_messages.instructions_template) <= 2_048);
+    assert.match(model.model_messages.instructions_template, /Follow system, developer, user, and scoped AGENTS\.md instructions/);
+    assert.equal(model.include_skills_usage_instructions, false);
+    assert.equal(model.include_plugin_usage_instructions, false);
+    assert.equal(model.include_apps_usage_instructions, false);
+  }
   const names = readdirSync(f.set.directory).sort();
-  assert.equal(names.length, 22);
+  assert.equal(names.length, 23);
   assert.deepEqual(
     f.set.files.map(file => basename(file.path)).sort(),
     FAMILIES.flatMap(family => ROLES.map(role => `slp-${family}-${role}`)).sort(),
@@ -684,9 +709,40 @@ test('launchers: publish writes manifest + 21 quoted launchers (15 gate + 6 shim
       '#!/bin/sh\n' +
       'unset NODE_OPTIONS\n' +
       `export SLP_FAMILY_BIN=${sq(f.binaries[family].path)}\n` +
+      (family === 'omniroute'
+        ? `export SLP_CODEX_MODEL_CATALOG_JSON=${sq(join(f.set.directory, 'omniroute-models.json'))}\n` +
+          `export SLP_CODEX_MODEL_ALIAS='room-lead'\n`
+        : '') +
       `exec ${sq(f.node.path)} ${sq(join(f.candidate, 'bin', 'slp-gate.mjs'))} "$@"\n`;
     assert.equal(gate, gateExpected, `gate launcher for ${family}`);
   }
+});
+
+test('launchers: a new catalog generation verifies the immutable historical catalog and publishes a new set', async t => {
+  const f = await fixtureRuntime(t);
+  const currentCatalog = JSON.parse(readFileSync(join(f.set.directory, 'omniroute-models.json'), 'utf8'));
+  for (const model of currentCatalog.models) {
+    model.context_window = 8192;
+    model.max_context_window = 8192;
+  }
+  const legacyCatalog = Buffer.from(JSON.stringify(currentCatalog, null, 2) + '\n', 'utf8');
+  const legacyBuilder = createLauncherBuilder({ codexAliasCatalogBytes: () => legacyCatalog });
+  const request = {
+    daemonHome: f.home,
+    stableRoot: f.stableRoot,
+    operationId: 'op-legacy-catalog',
+    candidate: { sha256: f.sha, runtimePath: f.candidate },
+    node: f.node,
+    binaries: f.binaries,
+  };
+  const legacySet = await legacyBuilder.publish(request);
+  assert.notEqual(legacySet.launchSetSha256, f.set.launchSetSha256);
+
+  const currentBuilder = createLauncherBuilder();
+  const verifiedLegacy = await currentBuilder.verify(legacySet.directory);
+  assert.equal(verifiedLegacy.launchSetSha256, legacySet.launchSetSha256);
+  const currentSet = await currentBuilder.publish({ ...request, operationId: 'op-current-catalog' });
+  assert.equal(currentSet.launchSetSha256, f.set.launchSetSha256);
 });
 
 test('launchers: the desk-bridge pin is recorded in the manifest and projected by verify', async t => {
@@ -983,6 +1039,20 @@ test('gate launcher: env-free argv0 --version reaches the real family binary; gr
       env: { PATH: '/usr/bin:/bin' },
     });
     assert.equal(capability.status, 0, `${family} non-session launch passes through: ${capability.stderr}`);
+    assert.deepEqual(
+      readArgv(join(f.dir, `${family}.argv`)),
+      family === 'omniroute'
+        ? [
+            '-m', 'room-peer',
+            '-c', `model_catalog_json=${JSON.stringify(join(f.set.directory, 'omniroute-models.json'))}`,
+            '-c', 'skills.include_instructions=false',
+            'chat',
+          ]
+        : ['chat'],
+      `${family} receives only its intended launcher configuration`,
+    );
+    assert.equal(readEnv(join(f.dir, `${family}.env`)).SLP_CODEX_MODEL_CATALOG_JSON, '<unset>');
+    assert.equal(readEnv(join(f.dir, `${family}.env`)).SLP_CODEX_MODEL_ALIAS, '<unset>');
     const spawn_ = spawnSync(join(f.set.directory, `slp-${family}-peer`), ['chat'], {
       encoding: 'utf8',
       env: { PATH: '/usr/bin:/bin', PASEO_AGENT_ID: 'agent-1' },

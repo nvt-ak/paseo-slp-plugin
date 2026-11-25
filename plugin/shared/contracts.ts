@@ -166,6 +166,9 @@ export const StatusOutput = z.object({
   managedProfiles: z.array(ManagedProfileView).max(2),
   families: z.array(FamilyView).length(FAMILY_IDS.length),
   operation: OperationView.nullable(),
+  /** Unsettled journal subject that Complete/Restore before must reference.
+   *  Optional for compatibility with retained snapshots from older builds. */
+  recoveryOperationId: Id.nullable().optional(),
   conflicts: z.array(Conflict).max(64),
   verifiedAt: Time.nullable(),
   retainedRuntimeCount: z.number().int().nonnegative(),

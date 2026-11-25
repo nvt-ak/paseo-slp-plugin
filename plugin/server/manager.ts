@@ -72,6 +72,7 @@ import {
   assertNoDependentReferences,
   assertPersistedCompatible,
   classifyState,
+  endpointMosaicMatch,
   patchForDirection,
   planActivation,
   planDeactivation,
@@ -962,7 +963,20 @@ export function createManager(deps: ManagerDeps): Manager {
       let payloadSha256: string;
       let activeCandidateSha256: string;
       if (binding && sameCandidate && sameResolution) {
-        launchSet = await verifyBindingFiles(ctx, binding);
+        // Verify the bound immutable assets first, then publish the launch set
+        // desired by the currently loaded plugin. Launcher/catalog generation
+        // can change without changing the packaged runtime candidate or the
+        // resolved binaries; content addressing makes this a no-op when the
+        // generated set is unchanged and produces a new binding when it is not.
+        await verifyBindingFiles(ctx, binding);
+        launchSet = await deps.launchers.publish({
+          daemonHome: ctx.canonicalHome,
+          stableRoot: ctx.stableRoot,
+          operationId: opId,
+          candidate: { sha256: binding.candidateSha256, runtimePath: binding.runtimePath },
+          node: resolution.node,
+          binaries: resolution.binaries,
+        });
         runtimePath = binding.runtimePath;
         payloadSha256 = binding.payloadSha256;
         activeCandidateSha256 = binding.candidateSha256;
@@ -2256,11 +2270,16 @@ export function createManager(deps: ManagerDeps): Manager {
         ]);
         return;
       }
+      const mosaic = cls.class === "partial" ? endpointMosaicMatch(raw.json, liveConfig, plan) : null;
       if (cls.class === "partial") {
-        failRecovery([
-          conflictOf("RECOVERY_REQUIRED", `observed state is partial: ${cls.problems.slice(0, 8).join("; ")}`),
-        ]);
-        return;
+        if (!mosaic?.match) {
+          failRecovery([
+            conflictOf("RECOVERY_REQUIRED", `observed state is partial and contains non-endpoint values: ${[
+              ...cls.problems, ...(mosaic?.problems ?? []),
+            ].slice(0, 8).join("; ")}`),
+          ]);
+          return;
+        }
       }
 
       if (direction === "forward" && cls.class === "after") {
@@ -2278,7 +2297,7 @@ export function createManager(deps: ManagerDeps): Manager {
         return;
       }
 
-      if (direction === "forward" && cls.class === "before") {
+      if (direction === "forward" && (cls.class === "before" || mosaic?.match === true)) {
         // Redispatch the recorded forward plan exactly once.
         if (rootKind === "activate") {
           if (!plan.nextBinding) throw new OperationConflict("RECOVERY_REQUIRED", "activate plan lacks nextBinding");
@@ -2331,7 +2350,7 @@ export function createManager(deps: ManagerDeps): Manager {
         return;
       }
 
-      if (direction === "before" && cls.class === "after") {
+      if (direction === "before" && (cls.class === "after" || mosaic?.match === true)) {
         // Inverse once only. The dependency/metadata guards apply only to
         // providers the inverse patch actually REMOVES (§6 check-before-
         // removal): patchForDirection derives its removeProviders from ids
@@ -2397,6 +2416,7 @@ export function createManager(deps: ManagerDeps): Manager {
     discoveredBinaries?: ExecutableResolution["binaries"];
     managedProfiles?: StatusResult["managedProfiles"];
     operation?: OperationViewValue | null;
+    recoveryOperationId?: string | null;
     retainedRuntimeCount?: number;
     communicationLanguage?: string | null;
     deskTransport?: StatusResult["deskTransport"];
@@ -2431,6 +2451,7 @@ export function createManager(deps: ManagerDeps): Manager {
         };
       }),
       operation: observed.operation ?? null,
+      recoveryOperationId: observed.recoveryOperationId ?? null,
       conflicts: boundConflicts(observed.conflicts),
       verifiedAt: binding?.verifiedAt ?? null,
       retainedRuntimeCount: observed.retainedRuntimeCount ?? 0,
@@ -2579,6 +2600,14 @@ export function createManager(deps: ManagerDeps): Manager {
       }
     }
 
+    // An inspect commonly becomes the latest operation while the interrupted
+    // mutation still needs recovery. Publish the exact journal subject so the
+    // client never has to infer it from the latest displayed operation.
+    const recoveryOperationId = [...receipt.operations]
+      .reverse()
+      .find(entry => entry.outcome === "recovery-required" && entry.plan !== null)
+      ?.operationId ?? null;
+
     const binding = receipt.binding;
     // Live values of the two managed profiles, for the surface's bound-state
     // editor — read-only, same local config read the no-receipt branch does.
@@ -2615,6 +2644,7 @@ export function createManager(deps: ManagerDeps): Manager {
       binding,
       discoveredBinaries,
       operation,
+      recoveryOperationId,
       conflicts,
       retainedRuntimeCount: receipt.retained.length,
       communicationLanguage: language,

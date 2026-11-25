@@ -45,6 +45,8 @@ const STRIPPED_ENV_KEYS = [
   'NODE_OPTIONS',
   'SLP_SESSION_OPEN_GRANT',
   'SLP_OPENCODE_V2_ONLY',
+  'SLP_CODEX_MODEL_CATALOG_JSON',
+  'SLP_CODEX_MODEL_ALIAS',
 ];
 
 const fail = message => {
@@ -73,6 +75,32 @@ function resolvedBinary() {
   return binary;
 }
 
+function configuredArgs(args) {
+  const catalog = process.env.SLP_CODEX_MODEL_CATALOG_JSON;
+  if (catalog === undefined) return args;
+  if (!isAbsolute(catalog)) {
+    fail('SLP_CODEX_MODEL_CATALOG_JSON is not a resolved absolute path');
+    return null;
+  }
+  // Codex parses -c values as TOML. JSON string quoting is valid TOML for an
+  // absolute path and keeps spaces and quotes inside one argv element.
+  const alias = process.env.SLP_CODEX_MODEL_ALIAS;
+  if (!['room-supervisor', 'room-lead', 'room-peer'].includes(alias)) {
+    fail('SLP_CODEX_MODEL_ALIAS is not a managed OmniRoute alias');
+    return null;
+  }
+  // The host can contribute an unbounded, user-specific set of local and
+  // remote plugin skills. Managed role policy and explicit task/path skill
+  // references remain available; only Codex's automatic all-skills catalog is
+  // omitted for these aliases before the first turn consumes context.
+  return [
+    '-m', alias,
+    '-c', `model_catalog_json=${JSON.stringify(catalog)}`,
+    '-c', 'skills.include_instructions=false',
+    ...args,
+  ];
+}
+
 function main() {
   // Retired native launcher marker is recognized only to refuse execution.
   // Old recorded scripts can be verified, but new managed opens use ACP.
@@ -87,17 +115,19 @@ function main() {
   }
   const binary = resolvedBinary();
   if (binary === null) return;
+  const configured = configuredArgs(args);
+  if (configured === null) return;
   // Session spawns are marked by the daemon's own PASEO_AGENT_ID (stamped into
   // launchContext.env for create/resume/refresh/import opens). Non-session
   // launches — capability snapshots, model enumeration — carry no agent id
   // and no role; refusing them would leave the provider permanently unready.
   const sessionSpawn = typeof process.env.PASEO_AGENT_ID === 'string' && process.env.PASEO_AGENT_ID !== '';
-  if (!sessionSpawn) return passthrough(binary, args);
+  if (!sessionSpawn) return passthrough(binary, configured);
   const grant = process.env.SLP_SESSION_OPEN_GRANT;
   if (typeof grant !== 'string' || grant === '') {
     return fail('managed session launched without live SLP hook grant');
   }
-  return passthrough(binary, args);
+  return passthrough(binary, configured);
 }
 
 main();

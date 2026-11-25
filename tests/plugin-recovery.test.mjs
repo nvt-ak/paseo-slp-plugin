@@ -406,6 +406,73 @@ test('divergent disk/live state → reconcile refuses to patch and stays RECOVER
   assert.equal(daemon.patchCalls.length, patchesBefore, 'divergent state must not be patched');
 });
 
+test('restore-before repairs an exact before/after mosaic left by a partial host patch', async t => {
+  const { home, binaries, daemon, deps } = await makePluginFixture(t);
+  let firstPatch = true;
+  const partialDaemon = {
+    patchCalls: daemon.patchCalls,
+    config: {
+      get: daemon.config.get,
+      patch: async (patch, requestId) => {
+        if (!firstPatch) return daemon.config.patch(patch, requestId);
+        firstPatch = false;
+        daemon.patchCalls.push(structuredClone(patch));
+        const { agentProfiles: _withheldProfiles, ...providerHalf } = patch;
+        await daemon.__store.patch(providerHalf);
+        throw new Error('injected host partial patch');
+      },
+    },
+  };
+  const managerA = createManager(deps);
+  const opId = randomUUID();
+  await managerA.activate(activateInput(home, deps.payload, opId), partialDaemon);
+  await waitRecovery(managerA, home, partialDaemon);
+  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 21, 'provider half reached after');
+  assert.equal(readConfigJson(home).daemon.agentProfiles?.length ?? 0, 0, 'profile half stayed before');
+
+  const managerB = createManager(makeDeps({ payload: deps.payload, execOpts: { binaries } }));
+  const recId = randomUUID();
+  await managerB.reconcile(reconcileInput(home, recId, 'restore-before', opId), partialDaemon);
+  const done = await waitTerminal(managerB, home, recId, partialDaemon);
+  assert.equal(done.operation.outcome, 'succeeded', JSON.stringify(done.conflicts));
+  assert.equal(done.state, 'INACTIVE');
+  assert.equal(Object.keys(slpProvidersOf(readConfigJson(home))).length, 0);
+  assert.equal(daemon.patchCalls.length, 2, 'one partial attempt and one inverse repair');
+});
+
+test('restore-before refuses a partial state containing an unrecorded owned value', async t => {
+  const { home, binaries, daemon, deps } = await makePluginFixture(t);
+  let firstPatch = true;
+  const partialDaemon = {
+    patchCalls: daemon.patchCalls,
+    config: {
+      get: daemon.config.get,
+      patch: async (patch, requestId) => {
+        if (!firstPatch) return daemon.config.patch(patch, requestId);
+        firstPatch = false;
+        daemon.patchCalls.push(structuredClone(patch));
+        const { agentProfiles: _withheldProfiles, ...providerHalf } = patch;
+        await daemon.__store.patch(providerHalf);
+        throw new Error('injected host partial patch');
+      },
+    },
+  };
+  const managerA = createManager(deps);
+  const opId = randomUUID();
+  await managerA.activate(activateInput(home, deps.payload, opId), partialDaemon);
+  await waitRecovery(managerA, home, partialDaemon);
+  const raw = readConfigJson(home);
+  raw.agents.providers['slp-codex-peer'].label = 'foreign edit';
+  writeFileSync(join(home, 'config.json'), JSON.stringify(raw, null, 2) + '\n', { mode: 0o600 });
+  const managerB = createManager(makeDeps({ payload: deps.payload, execOpts: { binaries } }));
+  const recId = randomUUID();
+  await managerB.reconcile(reconcileInput(home, recId, 'restore-before', opId), partialDaemon);
+  const done = await waitTerminal(managerB, home, recId, partialDaemon);
+  assert.equal(done.operation.outcome, 'failed');
+  assert.equal(done.state, 'RECOVERY_REQUIRED');
+  assert.equal(daemon.patchCalls.length, 1, 'unrecorded value must not be overwritten');
+});
+
 test('reconcile guards: missing interruptedOperationId → INVALID_REQUEST; unknown → NOT_FOUND; terminal op → INVALID_REQUEST', async t => {
   const { home, binaries, daemon, deps } = await makePluginFixture(t);
   const manager = createManager(deps);
@@ -557,6 +624,35 @@ test('inspect verifies a retained launch set sharing the active runtime path', a
     `expected RUNTIME_INTEGRITY, got ${JSON.stringify(opCodes(home, inspectId))}`,
   );
   assert.equal(done.state, 'RECOVERY_REQUIRED');
+});
+
+test('reactivation republishes a changed launcher generation for the same candidate and executable resolution', async t => {
+  const home = makeHome(t);
+  const binaries = makeBinaries(t);
+  const daemon = await makeDaemon(t, home);
+  const payload = makePayload();
+  const deps1 = makeDeps({
+    payload,
+    execOpts: { binaries },
+    launchers: makeLaunchers({ generation: 'catalog-v1' }),
+  });
+  const manager1 = createManager(deps1);
+  const first = await manager1.activate(activateInput(home, payload, randomUUID()), daemon);
+  const done1 = await waitTerminal(manager1, home, first.operation.operationId, daemon);
+  assert.equal(done1.state, 'ACTIVE');
+
+  const deps2 = makeDeps({
+    payload,
+    execOpts: { binaries },
+    launchers: makeLaunchers({ generation: 'catalog-v2' }),
+  });
+  const manager2 = createManager(deps2);
+  const second = await manager2.activate(activateInput(home, payload, randomUUID()), daemon);
+  const done2 = await waitTerminal(manager2, home, second.operation.operationId, daemon);
+  assert.equal(done2.state, 'ACTIVE');
+  assert.equal(done2.binding.candidateSha256, done1.binding.candidateSha256);
+  assert.notEqual(done2.binding.launchSetSha256, done1.binding.launchSetSha256);
+  assert.ok(readReceipt(home).retained.some(entry => entry.launchSetSha256 === done1.binding.launchSetSha256));
 });
 
 // ---------------------------------------------------------------------------

@@ -471,7 +471,9 @@ The plugin treats the daemon home as something it borrows, not owns:
   silent drift.
 - **Reconcile**: `inspect` reports divergence between receipt and live
   config; `complete` finishes an interrupted operation; `restore-before`
-  rolls it back. Foreign drift is reported, never auto-overwritten.
+  rolls it back. A partial patch is repairable only when each owned component
+  exactly matches a recorded before/after endpoint and unrelated config is
+  unchanged; foreign drift is reported, never auto-overwritten.
 
 Deactivation detaches the owned provider/profile entries and restores the
 shared MCP flag — but retains all runtime files, because live sessions may

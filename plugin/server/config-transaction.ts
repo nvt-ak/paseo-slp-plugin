@@ -996,6 +996,82 @@ export interface Classification {
   endpointsEqual: boolean;
 }
 
+/** Prove that a partial recovery observation is composed exclusively from
+ * exact before/after endpoint components. This is stricter than ordinary
+ * partial classification: unrelated persisted bytes must still match, each
+ * owned provider must equal one recorded endpoint, the whole profile array
+ * must equal one endpoint, and disk/live injection values must be recorded
+ * endpoint values. A third value remains ownership drift and is never
+ * overwritten by recovery. */
+export function endpointMosaicMatch(
+  rawJson: unknown,
+  effectiveConfig: unknown,
+  plan: PlanValue,
+): EndpointMatch {
+  const problems: string[] = [];
+  const effective = effectiveView(effectiveConfig);
+  const rawProviders = providersRecord(rawJson);
+  const providerIds = projectionProviderIds(plan.before.owned);
+  const matchesRawProvider = (id: string, endpoint: ProjectionValue): boolean => {
+    const expected = endpoint.providers[id];
+    const present = Object.hasOwn(rawProviders, id);
+    return expected.present === present && (!expected.present || canonicalEqual(expected.value, rawProviders[id]));
+  };
+  const matchesLiveProvider = (id: string, endpoint: ProjectionValue): boolean => {
+    const expected = endpoint.providers[id];
+    const present = Object.hasOwn(effective.providers, id);
+    return expected.present === present && (!expected.present || providerWrittenFieldsEqual(expected.value, effective.providers[id]));
+  };
+  for (const id of providerIds) {
+    if (!matchesRawProvider(id, plan.before.owned) && !matchesRawProvider(id, plan.afterOwned)) {
+      problems.push(`disk providers.${id} is not a recorded endpoint value`);
+    }
+    if (!matchesLiveProvider(id, plan.before.owned) && !matchesLiveProvider(id, plan.afterOwned)) {
+      problems.push(`live providers.${id} is not a recorded endpoint value`);
+    }
+  }
+
+  const rawProfiles = profilesArray(rawJson);
+  const rawProfilesAtBefore = profileArrayMatchesEndpoint(
+    rawProfiles, plan.before.owned, plan.before.allProfilesSha256,
+  );
+  const rawProfilesAtAfter = profileArrayMatchesEndpoint(
+    rawProfiles, plan.afterOwned, plan.afterAllProfilesSha256,
+  );
+  if (!rawProfilesAtBefore && !rawProfilesAtAfter) {
+    problems.push("disk agentProfiles is not a recorded endpoint array");
+  }
+  const liveProfilesAtBefore = profileArrayMatchesEndpoint(
+    effective.agentProfiles, plan.before.owned, plan.before.allProfilesSha256, rawProfiles,
+  );
+  const liveProfilesAtAfter = profileArrayMatchesEndpoint(
+    effective.agentProfiles, plan.afterOwned, plan.afterAllProfilesSha256, rawProfiles,
+  );
+  if (!liveProfilesAtBefore && !liveProfilesAtAfter) {
+    problems.push("live agentProfiles is not a recorded endpoint array");
+  }
+
+  const beforeInject = plan.before.owned.injectIntoAgents.present
+    ? plan.before.owned.injectIntoAgents.value === true : false;
+  const afterInject = plan.afterOwned.injectIntoAgents.present
+    ? plan.afterOwned.injectIntoAgents.value === true : false;
+  const injection = mcpFlagPresence(rawJson, "injectIntoAgents");
+  const rawInject = injection.present ? injection.value === true : false;
+  if (rawInject !== beforeInject && rawInject !== afterInject) {
+    problems.push("disk mcp.injectIntoAgents is not a recorded endpoint value");
+  }
+  if (effective.injectIntoAgents !== beforeInject && effective.injectIntoAgents !== afterInject) {
+    problems.push("live mcp.injectIntoAgents is not a recorded endpoint value");
+  }
+  if (effective.enabled !== plan.before.effectiveEnabled) {
+    problems.push("live mcp.enabled changed");
+  }
+  if (canonicalSha256(unrelatedPersistedView(rawJson, providerIds)) !== plan.before.unrelatedPersistedSha256) {
+    problems.push("unrelated persisted config changed");
+  }
+  return { match: problems.length === 0, problems };
+}
+
 /**
  * §8.4 classification: before/after require disk and live to agree on the same
  * endpoint; disk on one endpoint with live on the other (or live on neither)

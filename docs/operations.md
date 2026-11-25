@@ -130,7 +130,13 @@ proof of activation. The ACTIVE state requires both persisted and live checks.
 A same-boot pending or outcome-unknown patch can still be running and blocks
 reconcile complete/restore-before. A foreign-boot patch is classified against
 observed state; an unresolved outcome remains `RECOVERY_REQUIRED`. The
-foreign-boot exception rests on the host's synchronous config-patch and closed
+recovery worker may repair a partial host patch only when every owned component
+is byte/logically equal to its recorded before or after endpoint, the whole
+profile array is one recorded endpoint, and unrelated persisted config is
+unchanged. This endpoint mosaic proof permits `complete` or `restore-before`
+without treating a third value as plugin-owned; any unrecorded owned value or
+raw/live divergence still refuses mutation.
+The foreign-boot exception rests on the host's synchronous config-patch and closed
 worker lifecycle assumptions, originally inspected on 0.8.0. That historical
 inspection is not live qualification of every supported host.
 
