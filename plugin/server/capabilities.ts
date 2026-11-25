@@ -419,6 +419,19 @@ const FAMILY_FACTS: Partial<Record<FamilyId, FamilyFacts>> = {
     resumeEvidence: "daemon record restores mcpServers; codex session config is rebuilt from stored config",
     resumeLimitation: "Codex MCP child-environment delivery is unproven; process-inspection fallback is prohibited",
   },
+  omniroute: {
+    // OmniRoute is an SLP-owned Codex alias: the provider registry extends
+    // `codex` and the launcher executes the Codex binary with an alternate
+    // endpoint/model catalog. Its MCP and tool-policy contract is therefore
+    // the Codex provider contract, not an uncurated seventh transport.
+    exactPreapproval: true,
+    contractRef: "paseo-slp:plugin/shared/runtime/families.ts#FAMILIES.omniroute",
+    preapprovalEvidence: "OmniRoute extends the Codex provider contract; only endpoint and model-catalog routing differ",
+    mcpLaunchRef: src("packages/server/src/server/agent/providers/codex/codex-app-server-agent.ts"),
+    mcpLaunchEvidence: "OmniRoute extends Codex, whose toCodexMcpConfig passes config.env verbatim into the codex MCP server config",
+    resumeEvidence: "OmniRoute uses the Codex daemon record and session rebuild path; endpoint credentials are overlaid at session_open",
+    resumeLimitation: "Codex MCP child-environment delivery remains unproven; the custom endpoint does not establish that delivery",
+  },
   pi: {
     exactPreapproval: false,
     mcpLaunchRef: src("packages/server/src/server/agent/providers/pi/agent.ts"),

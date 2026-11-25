@@ -116,7 +116,7 @@ test('workspace-scoped formation reads an explicit Git target from the repositor
 
 test('start binds the socket 0600 under enforcement/, takes the repo lock, stop cleans up', async t => {
   const f = await started(t);
-  assert.equal(f.outcome, 'listening');
+  assert.equal(f.outcome, 'listening', JSON.stringify(f.bridge.state()));
   assert.equal(f.bridge.state().kind, 'listening');
   assert.equal(f.bridge.socketPath(), f.paths.socketPath);
 
@@ -168,6 +168,23 @@ test('a binding whose runtimePath diverges from the verified launch root is CAND
   });
   assert.equal(f.outcome, 'unavailable');
   assert.equal(f.bridge.state().code, 'CANDIDATE_DRIFT');
+});
+
+test('a runtimePath alias resolving to the verified candidate is not candidate drift', async t => {
+  let receipt = null;
+  const f = bridgeFixture(t, { journal: { read: () => receipt } });
+  const aliasParent = tmp(t, 'slp-bridge-alias-');
+  const aliasRoot = join(aliasParent, 'runtime');
+  symlinkSync(f.stableRoot, aliasRoot, 'dir');
+  receipt = {
+    binding: {
+      launchSetSha256: f.launchSetSha,
+      runtimePath: join(aliasRoot, f.candidateSha),
+      node: { path: process.execPath },
+      candidateSha256: f.candidateSha,
+    },
+  };
+  assert.equal((await startBridge(t, f)).outcome, 'listening', JSON.stringify(f.bridge.state()));
 });
 
 // ---------------------------------------------------------------------------

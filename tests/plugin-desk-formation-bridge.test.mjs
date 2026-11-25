@@ -156,7 +156,7 @@ function managedBridge(t, options = {}) {
 
 async function boundFormationSeat(t, options) {
   const f = managedBridge(t, options);
-  assert.equal(await f.ready, 'listening');
+  assert.equal(await f.ready, 'listening', JSON.stringify(f.bridge.state()));
   t.after(() => f.bridge.stop());
   const handle = `formation-${randomUUID()}`;
   const row = memberRow(handle, { provider: f.profile.provider, at }, {

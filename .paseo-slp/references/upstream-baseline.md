@@ -36,11 +36,14 @@ notes announce Android list, directory capitalization, archived-agent steer,
 Hermes shell-row truncation and OpenCode usage fixes; no consumed plugin
 lifecycle contract change is announced. It does not claim a complete package
 tarball diff, live plugin reload, container parity or E2E acceptance. Those
-limitations remain explicit. The full local suite on this checkout reported
-2518 passes and 375 failures (2893 tests); failures remain concentrated in the
-documented Desk placement/task-execution, bridge-availability and macOS
-`/tmp`→`/private/tmp` baseline areas. Focused SDK, entrypoint, turn-history and
-tool-telemetry tests pass.
+limitations remain explicit. After the code-side macOS path-alias and
+OmniRoute capability-inventory fixes, the full local suite reported 2559
+passes and 336 failures (2895 tests): 39 failures fixed and no new failure
+against the previous 375-failure receipt. Remaining failures are concentrated
+in stale Desk formation/placement and task-execution evidence fixtures; the 15
+remaining formation-bridge cases now pass bridge startup and fail later on
+non-canonical fixture workspace cwd (`ROUTE_DRIFT`). Focused SDK, entrypoint,
+turn-history, tool-telemetry, enforcement and desk-bridge tests pass.
 
 `plugin/server/config-view.ts` parses config without stripping a UTF-8 BOM,
 which daemon 0.9.2 accepts. Mirroring that behavior remains undecided; a docs

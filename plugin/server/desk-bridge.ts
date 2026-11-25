@@ -748,11 +748,21 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
       join(provisional, "launchers", receipt.binding.launchSetSha256),
     );
     const stableRoot = dirname(dirname(launchSet.directory));
-    // Receipt vs verified manifest: the binding's recorded runtimePath must
-    // be the candidate directory the launch set itself verified — a
-    // divergence is integrity drift, never a path to follow.
+    // Receipt vs verified manifest: compare canonical directories, not raw
+    // spellings. macOS commonly exposes /tmp as an alias of /private/tmp;
+    // treating those as different makes a valid binding unavailable even
+    // though both names resolve to the same verified candidate. A missing or
+    // unreadable receipt path still fails closed as drift.
     const bound = receipt.binding;
-    if (bound.runtimePath !== join(stableRoot, bound.candidateSha256)) {
+    const expectedRuntimePath = join(stableRoot, bound.candidateSha256);
+    let canonicalRuntimePath: string | null = null;
+    try {
+      canonicalRuntimePath = realpath(bound.runtimePath);
+    } catch {
+      // The rejection below intentionally classifies an unresolved binding
+      // as candidate drift rather than leaking a platform-specific fs error.
+    }
+    if (canonicalRuntimePath !== expectedRuntimePath) {
       throw rejection(
         "CANDIDATE_DRIFT",
         "the binding's runtimePath diverges from the verified launch set's candidate root",
@@ -763,7 +773,7 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
       stableRoot,
       binding: {
         bindingSha256: bound.bindingSha256,
-        runtimePath: bound.runtimePath,
+        runtimePath: canonicalRuntimePath,
         nodePath: bound.node.path,
         candidateSha256: bound.candidateSha256,
         payloadSha256: bound.payloadSha256,
@@ -1374,9 +1384,13 @@ export function createDeskBridge(deps: DeskBridgeDeps) {
           const capability = capabilityGate(); if (capability !== null) return capability;
           const receipt = deps.journal.read(pinnedRoot);
           const active = receipt?.binding;
+          let activeRuntimePath: string | null = null;
+          if (active !== null && active !== undefined) {
+            try { activeRuntimePath = realpath(active.runtimePath); } catch { /* drift below */ }
+          }
           if (receipt === null || !["ACTIVE", "ACTIVATING"].includes(receipt.state) || active == null
               || active.bindingSha256 !== pinnedBinding.bindingSha256
-              || active.runtimePath !== pinnedBinding.runtimePath
+              || activeRuntimePath !== pinnedBinding.runtimePath
               || active.candidateSha256 !== pinnedBinding.candidateSha256
               || active.payloadSha256 !== pinnedBinding.payloadSha256
               || active.launchSetSha256 !== pinnedBinding.launchSetSha256
