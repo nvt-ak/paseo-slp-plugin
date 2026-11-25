@@ -6,6 +6,7 @@ import type { PluginLifecycleEvents } from "@getpaseo/plugin/server";
 import { writePrivate } from "./state-store.ts";
 import type { TurnEndedWithTimeline, TurnHistoryGapReason } from "./turn-history.ts";
 import { OWNED_PROVIDER_IDS } from "../shared/runtime/families.ts";
+import { ToolFailureTelemetryView, type GetToolFailureTelemetryResult } from "../shared/tool-failure-telemetry.ts";
 
 export const TOOL_FAILURE_TELEMETRY_FILE = join("state", "tool-failure-telemetry.json");
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -187,6 +188,69 @@ export function readToolFailureTelemetry(stableRoot: string): ToolFailureTelemet
   } catch {
     throw new Error("invalid tool failure telemetry");
   }
+}
+
+const unavailableView = (status: "not-recorded" | "unavailable",
+  reason: "not-recorded" | "invalid-state"): GetToolFailureTelemetryResult => ({
+  schemaVersion: 1,
+  status,
+  updatedAt: null,
+  totals: null,
+  byCategory: [],
+  byTool: [],
+  recent: [],
+  gaps: [],
+  omitted: { recent: 0, gaps: 0 },
+  reason,
+});
+
+/** Bounded, read-only projection for the SLP screen. Internal correlation
+ * hashes, signatures and active-turn state never cross the RPC boundary. */
+export function readToolFailureTelemetryView(stableRoot: string): GetToolFailureTelemetryResult {
+  let state: ToolFailureTelemetryState;
+  try {
+    state = readToolFailureTelemetry(stableRoot);
+  } catch (error) {
+    return (error as Error).message === "tool failure telemetry not found"
+      ? unavailableView("not-recorded", "not-recorded")
+      : unavailableView("unavailable", "invalid-state");
+  }
+  const recent = state.recent.slice(-20).reverse().map(entry => ({
+    observedAt: entry.observedAt,
+    provider: entry.provider,
+    tool: entry.tool,
+    category: entry.category,
+    recovered: entry.recovered,
+    outcome: entry.outcome,
+  }));
+  const gaps = state.gaps.slice(-20).reverse().map(entry => ({
+    observedAt: entry.observedAt,
+    provider: entry.provider,
+    reason: entry.reason,
+    outcome: entry.outcome,
+  }));
+  const projected = {
+    schemaVersion: 1 as const,
+    status: "available" as const,
+    updatedAt: state.updatedAt,
+    totals: state.totals,
+    byCategory: Object.entries(state.byCategory)
+      .map(([category, count]) => ({ category, count: count ?? 0 }))
+      .sort((a, b) => b.count - a.count),
+    byTool: Object.entries(state.byTool)
+      .map(([tool, counts]) => ({ tool, ...counts }))
+      .sort((a, b) => b.failedCalls - a.failedCalls || a.tool.localeCompare(b.tool))
+      .slice(0, 8),
+    recent,
+    gaps,
+    omitted: {
+      recent: Math.max(0, state.recent.length - recent.length),
+      gaps: Math.max(0, state.gaps.length - gaps.length),
+    },
+    reason: null,
+  };
+  const parsed = ToolFailureTelemetryView.safeParse(projected);
+  return parsed.success ? parsed.data : unavailableView("unavailable", "invalid-state");
 }
 
 export function createToolFailureTelemetry(options: {

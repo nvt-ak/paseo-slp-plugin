@@ -971,6 +971,13 @@ commands, inputs, outputs, working directories, error text, titles or original
 agent/turn/call identifiers. Invalid existing JSON fails closed and is not
 overwritten; telemetry failure never blocks Desk delivery.
 
+The SLP manager reads a separate bounded projection through the read-only
+`get-tool-failure-telemetry` RPC and renders it in **Overview → Tool reliability**.
+The card shows totals, failure categories, safe tool/provider labels, recent recovery hints and
+evidence gaps. It never receives the opaque correlation hashes, signatures, active-turn state or
+raw evidence. Use **Refresh** on that card after reproducing a failure; plugin or daemon source
+changes still require the normal plugin reload before the new UI/server code is active.
+
 A later successful call by the same agent using the same safe tool name marks the
 newest unresolved incident as `same-agent-tool-later-success`. This is a recovery
 hint, not proof that the exact request was retried. Missing/rejected/truncated

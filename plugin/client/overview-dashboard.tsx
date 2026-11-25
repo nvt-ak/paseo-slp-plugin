@@ -1,0 +1,240 @@
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import type { StatusResult } from "../shared/contracts.ts";
+import type { ManagerSectionId } from "./manager-navigation.ts";
+import type { Colors, ControlState } from "./ui-kit.tsx";
+import { Badge, Button, focusRing, styles } from "./ui-kit.tsx";
+import type { ToolFailureTelemetryCardState } from "./cards/tool-failure-telemetry.tsx";
+import { formatTimestamp, timestampAccessibilityLabel } from "./format-timestamp.ts";
+
+type ConfigurationFact = {
+  label: string;
+  value: string;
+  section: ManagerSectionId;
+};
+
+type Attention = {
+  id: string;
+  title: string;
+  detail: string;
+  tone: "warning" | "bad";
+  action?: { label: string; section: ManagerSectionId };
+};
+
+const bindingLabel = (status: StatusResult | null) => {
+  if (!status) return "Awaiting inspection";
+  if (!status.binding) return "Not bound";
+  return status.binding.candidateSha256 === status.embeddedCandidateSha256 ? "Current" : "Update available";
+};
+
+const runtimeTone = (state: StatusResult["state"] | null): "good" | "warning" | "bad" | "neutral" =>
+  state === "ACTIVE" ? "good" : state === "RECOVERY_REQUIRED" ? "bad"
+    : state === "ACTIVATING" || state === "DEACTIVATING" ? "warning" : "neutral";
+
+function Metric({ colors, label, value, tone = "neutral" }: {
+  colors: Colors;
+  label: string;
+  value: string;
+  tone?: "good" | "warning" | "bad" | "neutral";
+}) {
+  const valueColor = tone === "good" ? colors.statusSuccess : tone === "warning" ? colors.statusWarning
+    : tone === "bad" ? colors.statusDanger : colors.foreground;
+  return <View style={[local.metric, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+    <Text style={[local.metricLabel, { color: colors.foregroundMuted }]}>{label}</Text>
+    <Text style={[local.metricValue, { color: valueColor }]} numberOfLines={2}>{value}</Text>
+  </View>;
+}
+
+function ConfigurationRow({ colors, fact, onOpen }: {
+  colors: Colors;
+  fact: ConfigurationFact;
+  onOpen(section: ManagerSectionId): void;
+}) {
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={`Open ${fact.label}: ${fact.value}`}
+    onPress={() => onOpen(fact.section)}
+    style={(state: ControlState) => [
+      local.configurationRow,
+      { borderTopColor: colors.border },
+      state.hovered && { backgroundColor: colors.surface2 },
+      state.focused && focusRing(colors),
+      state.pressed && { opacity: 0.72 },
+    ]}
+  >
+    <View style={local.configurationCopy}>
+      <Text style={[local.configurationLabel, { color: colors.foreground }]}>{fact.label}</Text>
+      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]} numberOfLines={2}>{fact.value}</Text>
+    </View>
+    <Text style={[local.openLabel, { color: colors.accent }]}>Open</Text>
+  </Pressable>;
+}
+
+export function OverviewDashboard({ colors, compact, status, conflicts, telemetry, configuration, onOpenSection }: {
+  colors: Colors;
+  compact: boolean;
+  status: StatusResult | null;
+  conflicts: { code: string; message: string }[];
+  telemetry: ToolFailureTelemetryCardState;
+  configuration: ConfigurationFact[];
+  onOpenSection(section: ManagerSectionId): void;
+}) {
+  const toolView = telemetry.data;
+  const totals = toolView?.status === "available" ? toolView.totals : null;
+  const deskGapCount = status?.deskTransport
+    ? status.deskTransport.gaps.length + status.deskTransport.omitted : 0;
+  const binding = bindingLabel(status);
+  const bindingNeedsAttention = status !== null && binding !== "Current";
+  const coverageGaps = totals?.evidenceGaps ?? null;
+  const failedCalls = totals?.failedCalls ?? null;
+  const telemetryUnavailable = telemetry.error !== null || toolView?.status === "unavailable";
+  const telemetryMissing = toolView?.status === "not-recorded";
+  const telemetryPending = !telemetry.loaded && !telemetry.error && !toolView;
+  const attention: Attention[] = [];
+
+  if (status?.state === "RECOVERY_REQUIRED") attention.push({
+    id: "runtime-recovery", title: "Runtime recovery is required",
+    detail: "Inspect the recorded operation and recovery subject before attempting another mutation.",
+    tone: "bad", action: { label: "Open Maintenance", section: "maintenance" },
+  });
+  if (conflicts.length > 0) attention.push(...conflicts.slice(0, compact ? 2 : 4).map((conflict, index) => ({
+    id: `conflict:${index}`, title: conflict.code,
+    detail: conflict.message, tone: "bad" as const,
+    action: { label: "Inspect runtime", section: "maintenance" as const },
+  })));
+  if (bindingNeedsAttention) attention.push({
+    id: "binding", title: binding,
+    detail: binding === "Not bound" ? "No active SLP runtime binding has been verified for this daemon home."
+      : "The active runtime differs from the candidate packaged with this plugin.",
+    tone: "warning", action: { label: "Open Maintenance", section: "maintenance" },
+  });
+  if (deskGapCount > 0) attention.push({
+    id: "desk", title: "Desk transport coverage is incomplete",
+    detail: `${deskGapCount} existing session${deskGapCount === 1 ? "" : "s"} cannot use the bound SLP formation path.`,
+    tone: "warning", action: { label: "Inspect runtime", section: "maintenance" },
+  });
+  if (telemetryUnavailable) attention.push({
+    id: "telemetry-unavailable", title: "Tool reliability evidence is unavailable",
+    detail: "The bounded telemetry view could not be read or did not pass validation.", tone: "warning",
+  });
+  else if (telemetryMissing) attention.push({
+    id: "telemetry-missing", title: "Tool reliability has not been observed yet",
+    detail: "No SLP-managed turn has produced a trustworthy telemetry record for this daemon home.", tone: "warning",
+  });
+  else if ((coverageGaps ?? 0) > 0) attention.push({
+    id: "coverage", title: "Tool-history coverage is incomplete",
+    detail: `${coverageGaps} completed turn${coverageGaps === 1 ? "" : "s"} could not be assigned an exact history boundary.`,
+    tone: "warning",
+  });
+  if ((failedCalls ?? 0) > 0) attention.push({
+    id: "tool-failures", title: "Tool failures were observed",
+    detail: `${failedCalls} failed call${failedCalls === 1 ? "" : "s"}; ${totals?.recoveredCalls ?? 0} later same-tool recoveries recorded.`,
+    tone: "warning",
+  });
+
+  const runtimeCritical = status?.state === "RECOVERY_REQUIRED" || conflicts.length > 0;
+  const evidenceIncomplete = telemetryPending || telemetryUnavailable || telemetryMissing || (coverageGaps ?? 0) > 0;
+  const title = !status ? "Awaiting inspection."
+    : runtimeCritical ? "Runtime needs attention."
+      : status.state === "INACTIVE" ? "SLP is not active."
+        : status.state === "ACTIVE" && (failedCalls ?? 0) > 0 ? "Running. Failures observed."
+          : status.state === "ACTIVE" && telemetryPending ? "Running. Evidence pending."
+            : status.state === "ACTIVE" && evidenceIncomplete ? "Running. Evidence incomplete."
+            : status.state === "ACTIVE" && bindingNeedsAttention ? "Running. Binding needs attention."
+              : status.state === "ACTIVE" ? "Running. Evidence verified."
+                : `${status.state.toLowerCase().replaceAll("_", " ")}.`;
+  const explanation = !status ? "Inspect this daemon home to establish current runtime and binding state."
+    : runtimeCritical ? "Resolve runtime conflicts before treating the environment as ready."
+      : (failedCalls ?? 0) > 0 ? "Runtime is available; investigate the observed tool failures and recovery hints below."
+        : telemetryPending ? "Runtime state is available while bounded tool reliability evidence is still loading."
+          : evidenceIncomplete ? "Runtime state is available, but tool-history coverage cannot support a complete reliability claim."
+          : bindingNeedsAttention ? "Runtime is available, but its active binding is not current."
+            : "Runtime, binding and available evidence show no issue requiring action.";
+  const evidenceLabel = telemetryUnavailable ? "Unavailable" : telemetryMissing ? "Not recorded"
+    : (coverageGaps ?? 0) > 0 ? "Incomplete" : toolView?.status === "available" ? "Verified" : "Loading";
+
+  return <View style={local.stack}>
+    <View style={[local.statement, compact && local.statementCompact, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+      <View style={local.statementCopy}>
+        <Text style={[local.statementTitle, compact && local.statementTitleCompact, { color: colors.foreground }]}>{title}</Text>
+        <Text style={[local.statementBody, { color: colors.foregroundMuted }]}>{explanation}</Text>
+      </View>
+      <View style={[local.evidence, compact && local.evidenceCompact, { borderColor: colors.border }]}>
+        <Text style={[local.evidenceLabel, { color: colors.foregroundMuted }]}>Evidence weight</Text>
+        <Text style={[local.evidenceValue, { color: evidenceIncomplete ? colors.statusWarning : colors.foreground }]}>{evidenceLabel}</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}
+          accessibilityLabel={toolView?.updatedAt ? timestampAccessibilityLabel("Tool evidence updated", toolView.updatedAt) : undefined}>
+          {toolView?.updatedAt ? `Tool evidence updated ${formatTimestamp(toolView.updatedAt)}` : "Waiting for a bounded tool-evidence read"}
+        </Text>
+      </View>
+    </View>
+
+    <View style={local.metrics}>
+      <Metric colors={colors} label="Runtime" value={status?.state ?? "Unknown"} tone={runtimeTone(status?.state ?? null)} />
+      <Metric colors={colors} label="Binding" value={binding}
+        tone={binding === "Current" ? "good" : bindingNeedsAttention ? "warning" : "neutral"} />
+      <Metric colors={colors} label="Failed calls" value={failedCalls === null ? "—" : String(failedCalls)}
+        tone={(failedCalls ?? 0) > 0 ? "bad" : failedCalls === 0 ? "good" : "neutral"} />
+      <Metric colors={colors} label="Coverage gaps" value={coverageGaps === null ? "—" : String(coverageGaps)}
+        tone={(coverageGaps ?? 0) > 0 ? "warning" : coverageGaps === 0 ? "good" : "neutral"} />
+    </View>
+
+    <View style={[local.columns, compact && local.columnsCompact]}>
+      <View style={[local.attention, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+        <View style={local.sectionHeader}>
+          <Text style={[local.sectionTitle, { color: colors.foreground }]}>Needs attention</Text>
+          <Badge colors={colors} label={attention.length === 0 ? "Clear" : String(attention.length)}
+            tone={attention.some(item => item.tone === "bad") ? "bad" : attention.length ? "draft" : "good"} />
+        </View>
+        {attention.length === 0 ? <Text style={[styles.muted, { color: colors.foregroundMuted }]}>No observed condition currently needs investigation.</Text> : null}
+        {attention.map(item => <View key={item.id} style={[local.attentionRow, { borderTopColor: colors.border }]}>
+          <View style={[local.stateMark, { backgroundColor: item.tone === "bad" ? colors.statusDanger : colors.statusWarning }]} />
+          <View style={local.attentionCopy}>
+            <Text style={[local.attentionTitle, { color: colors.foreground }]}>{item.title}</Text>
+            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{item.detail}</Text>
+          </View>
+          {item.action ? <Button colors={colors} label={item.action.label} onPress={() => onOpenSection(item.action!.section)} /> : null}
+        </View>)}
+        {(telemetryUnavailable || telemetryMissing || (coverageGaps ?? 0) > 0 || (failedCalls ?? 0) > 0)
+          ? <Button colors={colors} label="Refresh tool evidence" onPress={() => { void telemetry.refresh(); }} /> : null}
+      </View>
+
+      <View style={[local.configuration, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+        <Text style={[local.sectionTitle, { color: colors.foreground }]}>Configuration facts</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Open the responsible section to review or change a saved setting.</Text>
+        {configuration.map(fact => <ConfigurationRow key={fact.section} colors={colors} fact={fact} onOpen={onOpenSection} />)}
+      </View>
+    </View>
+  </View>;
+}
+
+const local = StyleSheet.create({
+  stack: { gap: 16 },
+  statement: { borderWidth: 1, padding: 24, flexDirection: "row", gap: 28, alignItems: "flex-end" },
+  statementCompact: { padding: 18, flexDirection: "column", alignItems: "stretch", gap: 18 },
+  statementCopy: { flex: 1, minWidth: 0, gap: 9 },
+  statementTitle: { fontSize: 38, lineHeight: 43, fontWeight: "800", letterSpacing: -1.1, maxWidth: 720 },
+  statementTitleCompact: { fontSize: 29, lineHeight: 34, letterSpacing: -0.6 },
+  statementBody: { fontSize: 15, lineHeight: 22, maxWidth: 680 },
+  evidence: { width: 260, maxWidth: "100%", borderLeftWidth: 1, paddingLeft: 20, gap: 5 },
+  evidenceCompact: { width: "100%", borderLeftWidth: 0, borderTopWidth: 1, paddingLeft: 0, paddingTop: 14 },
+  evidenceLabel: { fontSize: 12, lineHeight: 16 },
+  evidenceValue: { fontSize: 23, lineHeight: 29, fontWeight: "700" },
+  metrics: { flexDirection: "row", flexWrap: "wrap" },
+  metric: { borderWidth: 1, marginRight: -1, marginBottom: -1, paddingVertical: 17, paddingHorizontal: 16, gap: 12, flexGrow: 1, flexBasis: 160, minWidth: 0 },
+  metricLabel: { fontSize: 12, lineHeight: 16 },
+  metricValue: { fontSize: 22, lineHeight: 27, fontWeight: "700" },
+  columns: { flexDirection: "row", alignItems: "flex-start", gap: 16 },
+  columnsCompact: { flexDirection: "column" },
+  attention: { flex: 1.35, minWidth: 0, width: "100%", borderWidth: 1, padding: 20, gap: 14 },
+  configuration: { flex: 0.85, minWidth: 260, width: "100%", borderWidth: 1, padding: 20, gap: 10 },
+  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  sectionTitle: { fontSize: 18, lineHeight: 23, fontWeight: "700" },
+  attentionRow: { borderTopWidth: 1, paddingTop: 14, flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 11 },
+  stateMark: { width: 9, height: 9, borderRadius: 5, marginTop: 5 },
+  attentionCopy: { flex: 1, minWidth: 190, gap: 3 },
+  attentionTitle: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
+  configurationRow: { minHeight: 52, borderTopWidth: 1, paddingVertical: 10, paddingHorizontal: 3, flexDirection: "row", alignItems: "center", gap: 10 },
+  configurationCopy: { flex: 1, minWidth: 0, gap: 2 },
+  configurationLabel: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
+  openLabel: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
+});

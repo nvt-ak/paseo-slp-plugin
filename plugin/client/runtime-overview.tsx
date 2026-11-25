@@ -2,6 +2,7 @@ import { Text, View } from "react-native";
 import type { JevViewValue, StatusResult } from "../shared/contracts.ts";
 import { Badge, Card, KV, styles } from "./ui-kit.tsx";
 import type { Colors } from "./ui-kit.tsx";
+import { formatTimestamp, timestampAccessibilityLabel } from "./format-timestamp.ts";
 
 function jevSavedState(view: JevViewValue | null, readError: string | null): string {
   if (readError) return "Read unavailable";
@@ -50,7 +51,10 @@ export function RuntimeIdentity({ colors, statusView, home }: {
       {binding && !same ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
         Choose Update SLP runtime to use the runtime packaged with this plugin. Reloading the UI does not change the active binding.
       </Text> : null}
-      <KV colors={colors} label="Last binding verification" value={statusView ? statusView.verifiedAt ?? "Not yet verified" : "Awaiting inspection"} />
+      <KV colors={colors} label="Last binding verification"
+        value={statusView?.verifiedAt ? formatTimestamp(statusView.verifiedAt) : statusView ? "Not yet verified" : "Awaiting inspection"}
+        valueAccessibilityLabel={statusView?.verifiedAt
+          ? timestampAccessibilityLabel("Last binding verification", statusView.verifiedAt) : undefined} />
     <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
       Runtime state and binding verification do not establish project acceptance.
     </Text>

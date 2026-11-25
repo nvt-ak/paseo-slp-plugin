@@ -21,6 +21,7 @@ import {
 } from "react-native";
 import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, getRoutingObservations, setJev, setJevKey, testJev, getPeerPool, setPeerPool, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "../shared/contracts.ts";
 import { getSupervision, setSupervision } from "../shared/supervision.ts";
+import { getToolFailureTelemetry } from "../shared/tool-failure-telemetry.ts";
 import { FAMILY_IDS, FAMILY_LABEL, FAMILY_PICKER_ORDER } from "../shared/runtime/families.ts";
 import type { RoleName } from "../shared/runtime/families.ts";
 import { PEER_SEAT_ARCHETYPES } from "../shared/archetypes.ts";
@@ -58,7 +59,6 @@ import {
   recoveryOperationId,
   seatManagement,
   startPatch,
-  stateHint,
   statusRows,
   targetKey,
   recoverPendingStart,
@@ -80,7 +80,6 @@ import {
   OptionPicker,
   PageHeader,
   SeatTemplateRow,
-  SummaryTile,
   SwitchRow,
   focusRing,
   styles,
@@ -96,6 +95,7 @@ import { useRoutingObservability, RoutingObservabilityCard } from "./cards/routi
 import { useOmniRouteCard, OmniRouteCard } from "./cards/omniroute.tsx";
 import { usePeerPoolCard, PeerPoolCard } from "./cards/peer-pool.tsx";
 import { useSupervisionCard, SupervisionCard } from "./cards/supervision.tsx";
+import { useToolFailureTelemetry, ToolFailureTelemetryCard } from "./cards/tool-failure-telemetry.tsx";
 
 // Family knowledge derives from the shared registry (shared/runtime/families.ts):
 // FAMILY_IDS is the canonical order, FAMILY_PICKER_ORDER the picker order
@@ -105,25 +105,31 @@ const AUTHORITY = { exclusiveAdministrativeWindow: true, verifiedHostHomeMapping
 import { MANAGER_SECTIONS, managerSection } from "./manager-navigation.ts";
 import type { ManagerSectionId } from "./manager-navigation.ts";
 import { RuntimeIdentity, jevSummary } from "./runtime-overview.tsx";
+import { OverviewDashboard } from "./overview-dashboard.tsx";
+import { formatTimestamp, timestampAccessibilityLabel } from "./format-timestamp.ts";
 
 // ---------------------------------------------------------------------------
 // Surface
 // ---------------------------------------------------------------------------
 
-/** Status rows that are audit/debug metadata — rendered inside the collapsed
- *  "Details" section so the card stays scannable. Everything else (state,
- *  canonical home, candidates, binding) stays visible: spec §4 requires the
- *  home and candidate to be shown before any mutation. */
-const STATUS_DETAIL_LABELS = new Set([
+/** Secondary runtime evidence belongs behind progressive disclosure on the
+ * read-only Overview. Exact binding identity remains visible at every mutation
+ * boundary through RuntimeIdentity. */
+const RUNTIME_DETAIL_LABELS = new Set([
+  "Embedded candidate",
+  "Active candidate",
+  "Binding",
   "Runtime",
   "Node",
   "Launch set",
   "Payload",
   "Baseline",
   "Retained runtimes",
-  "Last verified",
+  "Communication language",
   "Live acceptance",
+  "Desk transport",
 ]);
+const OPERATION_TIMESTAMP_LABELS = new Set(["Started", "Updated", "Completed"]);
 
 type ManagerProps = PluginScreenProps & { onSectionChange?: (section: ManagerSectionId) => void };
 export function ManagerSurface(props: ManagerProps) {
@@ -157,6 +163,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   const callSetPeerPool = useRpc(setPeerPool);
   const callGetSupervision = useRpc(getSupervision);
   const callSetSupervision = useRpc(setSupervision);
+  const callGetToolFailureTelemetry = useRpc(getToolFailureTelemetry);
 
   const [detectedHome, setDetectedHome] = useState<string | null>(() => readDisplaySnapshot<string>(`home:${host.id}`));
   const [homeOverride, setHomeOverride] = useState("");
@@ -359,6 +366,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
     update,
   });
   const routingActivity = useRoutingObservability({ target, targetKey: key, callGet: callGetRoutingObservations });
+  const toolFailureTelemetry = useToolFailureTelemetry({ target, targetKey: key, callGet: callGetToolFailureTelemetry });
 
   const omniRoute = useOmniRouteCard({
     target,
@@ -710,19 +718,21 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
       {view.lastError && !statusView ? <Text selectable style={[styles.muted, { color: colors.statusDanger }]}>{view.lastError}</Text> : null}
       <View style={[styles.pageStack, sectionShown("overview")]}>
       {pageHeader("overview")}
+      <OverviewDashboard
+        colors={colors}
+        compact={compact}
+        status={statusView}
+        conflicts={conflictList}
+        telemetry={toolFailureTelemetry}
+        onOpenSection={setActiveSection}
+        configuration={[
+          { label: "Profiles", section: "profiles", value: routing.saved ? saveApplyBusy || view.pending ? view.pending?.uncertain ? "Saved; Apply outcome unconfirmed" : "Saved; Apply operation in progress" : "Saved; inspect latest Apply result" : routing.dirty ? "Unsaved draft" : routing.diverged ? "Saved profiles differ from binding" : "Inspect saved and applied settings" },
+          { label: "Peer pool", section: "pool", value: pool.poolReadError ? "Read unavailable" : pool.poolDirty ? "Unsaved draft" : pool.poolData?.error ? "Pool unavailable" : pool.poolData ? pool.poolData.pool ? "Saved pool; read at next formation" : "No saved pool" : "Awaiting pool read" },
+          { label: "Routing / Jev", section: "jev", value: jevSummary(jev.view, jev.loadError, { dirty: jev.dirty, saved: jev.saved }) },
+        ]}
+      />
       {statusView ? (
         <>
-        <View style={styles.summaryGrid}>
-          <SummaryTile colors={colors} label="Runtime" value={statusView.state}
-            tone={statusView.state === "ACTIVE" ? "good" : statusView.state === "RECOVERY_REQUIRED" ? "warning" : "neutral"} />
-          <SummaryTile colors={colors} label="Providers"
-            value={`${statusView.families.filter(family => family.availability === "available").length} available`} />
-          <SummaryTile colors={colors} label="Conflicts" value={conflictList.length === 0 ? "None" : String(conflictList.length)}
-            tone={conflictList.length === 0 ? "good" : "bad"} />
-          <SummaryTile colors={colors} label="Binding"
-            value={!statusView.binding ? "Not bound" : statusView.binding.candidateSha256 === statusView.embeddedCandidateSha256 ? "Up to date" : "Update available"}
-            tone={!statusView.binding ? "neutral" : statusView.binding.candidateSha256 === statusView.embeddedCandidateSha256 ? "good" : "warning"} />
-        </View>
         {statusView.deskTransport && statusView.deskTransport.gaps.length + statusView.deskTransport.omitted > 0 ? (
           <Card colors={colors} title="Desk transport gap" subtitle="These existing orchestrator sessions cannot use the bound SLP formation path.">
             {statusView.deskTransport.gaps.map(gap => (
@@ -736,90 +746,52 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
             <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Preserve these sessions. Do not inspect providers/models or fall back to create_agent for an existing worktree. Use a fresh bound Supervisor/Lead unless the Human authorizes another procedure.</Text>
           </Card>
         ) : null}
-        <Card
-          colors={colors}
-          title="Runtime status"
-          subtitle={stateHint(statusView.state) || undefined}
-        >
+        <Card colors={colors} title="Runtime details"
+          subtitle="Secondary runtime evidence. Paths, hashes, provider versions and operation timing stay collapsed until needed.">
           {statusView.state === "INACTIVE" && !statusView.binding ? (
             <Text style={[styles.muted, { color: colors.foreground }]}>
-              Get started: open Profiles, choose a provider and model for each role, then Save profiles to activate SLP. Provider discovery runs automatically; no Maintenance step is needed.
+              Configure Profiles to activate SLP. Provider discovery runs automatically; no Maintenance step is needed.
             </Text>
           ) : null}
-          {statusRows(statusView, { full: true })
-            .filter(row => !STATUS_DETAIL_LABELS.has(row.label) && !["Embedded candidate", "Active candidate", "Daemon home (canonical)"].includes(row.label))
-            .map(row => (
-              <KV key={row.label} colors={colors} label={row.label} value={row.value} />
-            ))}
-          <View style={{ gap: 6 }}>
-            <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Provider families</Text>
-            <View style={styles.chipRow}>
-              {statusView.families.map(family => (
-                <View
-                  key={family.family}
-                  style={[
-                    styles.chip,
-                    { borderColor: family.availability === "available" ? colors.statusSuccess : colors.statusWarning },
-                  ]}
-                >
-                  <Text style={[styles.chipLabel, { color: colors.foreground }]}>
-                    {FAMILY_LABEL[family.family]} · {familyHint(family, { compact: true })}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-          {statusView.operation ? (
-            <KV
-              colors={colors}
-              label="Last operation"
-              value={`${statusView.operation.kind} · ${statusView.operation.outcome}`}
-            />
-          ) : null}
+          <KV colors={colors} label="Last verified"
+            value={statusView.verifiedAt ? formatTimestamp(statusView.verifiedAt) : "Not yet verified"}
+            valueAccessibilityLabel={statusView.verifiedAt
+              ? timestampAccessibilityLabel("Last verified", statusView.verifiedAt) : undefined} />
+          <KV colors={colors} label="Providers"
+            value={statusView.families.length === 0 ? "No provider observations"
+              : `${statusView.families.filter(family => family.availability === "available").length} of ${statusView.families.length} available`} />
+          <KV colors={colors} label="Last operation"
+            value={statusView.operation ? `${statusView.operation.kind} · ${statusView.operation.outcome}` : "No operation recorded"} />
           <Collapse
             colors={colors}
-            title="Details"
-            subtitle="Runtime paths, hashes, and operation metadata"
+            title="Technical details"
+            subtitle="Binding identity, providers, paths and exact operation evidence"
+            appearance="inline"
             open={statusDetailsOpen}
             onToggle={() => setStatusDetailsOpen(open => !open)}
           >
             {statusRows(statusView, { full: true })
-              .filter(row => STATUS_DETAIL_LABELS.has(row.label))
+              .filter(row => RUNTIME_DETAIL_LABELS.has(row.label))
               .map(row => (
                 <KV key={row.label} colors={colors} label={row.label} value={row.value} />
               ))}
+            {statusView.families.map(family => (
+              <KV key={family.family} colors={colors} label={FAMILY_LABEL[family.family]}
+                value={familyHint(family)} />
+            ))}
             {statusView.operation
-              ? operationRows(statusView.operation).map(row => (
-                  <KV key={row.label} colors={colors} label={row.label} value={row.value} />
-                ))
+              ? operationRows(statusView.operation).map(row => {
+                  const timestamp = OPERATION_TIMESTAMP_LABELS.has(row.label);
+                  return <KV key={row.label} colors={colors} label={row.label}
+                    value={timestamp ? formatTimestamp(row.value) : row.value}
+                    valueAccessibilityLabel={timestamp ? timestampAccessibilityLabel(row.label, row.value) : undefined} />;
+                })
               : null}
           </Collapse>
-          {view.pending ? <KV colors={colors} label="Polling" value={`operation ${view.pending.operationId}`} /> : null}
-          {view.busy ? <KV colors={colors} label="Busy" value="start call in flight" /> : null}
-          {view.notice ? <KV colors={colors} label="Note" value={view.notice} /> : null}
-          {view.lastError ? (
-            <Text style={[styles.mutedSmall, { color: colors.statusDanger }]}>{view.lastError}</Text>
-          ) : null}
-          {conflictList.length > 0 ? (
-            <View style={[styles.conflictBox, { borderColor: colors.statusDanger }]}>
-              <Text style={[styles.fieldLabel, { color: colors.statusDanger }]}>
-                {conflictList.length} conflict{conflictList.length === 1 ? "" : "s"}
-              </Text>
-              {conflictLines(conflictList, compact ? 4 : 8).map((line, index) => (
-                <Text key={index} style={[styles.mutedSmall, { color: colors.foreground }]} selectable>
-                  {line}
-                </Text>
-              ))}
-            </View>
-          ) : null}
         </Card></>
       ) : null}
 
-      <Card colors={colors} title="Workspace settings" subtitle="Drafts stay in place while you move between sections.">
-        <KV colors={colors} label="Profiles" value={routing.saved ? saveApplyBusy || view.pending ? view.pending?.uncertain ? "Saved; Apply outcome unconfirmed" : "Saved; Apply operation in progress" : "Saved; inspect latest Apply result" : routing.dirty ? "Unsaved draft" : routing.diverged ? "Saved profiles differ from binding" : "Inspect Profiles for saved and applied settings"} />
-        <KV colors={colors} label="Peer pool" value={pool.poolReadError ? "Read unavailable" : pool.poolDirty ? "Unsaved draft" : pool.poolData?.error ? "Pool unavailable" : pool.poolData ? pool.poolData.pool ? "Saved pool; read at next formation" : "No saved pool" : "Awaiting pool read"} />
-        <KV colors={colors} label="Jev" value={jevSummary(jev.view, jev.loadError, { dirty: jev.dirty, saved: jev.saved })} />
-      </Card>
+      {target ? <ToolFailureTelemetryCard colors={colors} telemetry={toolFailureTelemetry} /> : null}
       </View>
 
       {/* Keep the Profiles frame mounted while the first read is pending. */}

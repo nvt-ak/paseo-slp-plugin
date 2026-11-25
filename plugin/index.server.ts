@@ -33,6 +33,8 @@ import { readRuntimePinView } from "./server/runtime-pin.ts";
 import { createDeskBridge } from "./server/desk-bridge.ts";
 import { createRoutingObservability } from "./server/routing-observability.ts";
 import { createToolFailureTelemetry } from "./server/tool-failure-telemetry.ts";
+import { readToolFailureTelemetryView } from "./server/tool-failure-telemetry.ts";
+import { getToolFailureTelemetry } from "./shared/tool-failure-telemetry.ts";
 import { getWorkspaceWorkflow } from "./shared/workflow-view.ts";
 import { readWorkspaceWorkflow } from "./server/workflow-view.ts";
 import type { TaskHostApi } from "./server/desk-task-execution-host.ts";
@@ -94,6 +96,10 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   server.handle(getRoutingObservations, input => {
     const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
     return routingObservability.read(home.stableRoot);
+  });
+  server.handle(getToolFailureTelemetry, input => {
+    const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
+    return readToolFailureTelemetryView(home.stableRoot);
   });
   server.handle(setJev, input => jev.setJev(input));
   server.handle(setJevKey, input => jev.setJevKey(input));

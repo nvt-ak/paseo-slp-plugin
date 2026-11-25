@@ -8,6 +8,7 @@ import {
   classifyToolFailure,
   createToolFailureTelemetry,
   readToolFailureTelemetry,
+  readToolFailureTelemetryView,
 } from '../plugin/server/tool-failure-telemetry.ts';
 
 const agent = (over = {}) => ({
@@ -107,4 +108,32 @@ test('corrupt telemetry fails closed instead of overwriting evidence', t => {
   writeFileSync(file, before, { mode: 0o600 });
   assert.throws(() => createToolFailureTelemetry({ stableRoot: root }), /invalid tool failure telemetry/);
   assert.equal(readFileSync(file, 'utf8'), before);
+  assert.deepEqual(readToolFailureTelemetryView(root), {
+    schemaVersion: 1, status: 'unavailable', updatedAt: null, totals: null,
+    byCategory: [], byTool: [], recent: [], gaps: [], omitted: { recent: 0, gaps: 0 }, reason: 'invalid-state',
+  });
+});
+
+test('projects a bounded UI view without internal correlation hashes or signatures', t => {
+  const { root, telemetry } = fixture(t);
+  telemetry.recordTurnStart({ agent: agent(), turnId: 'turn-secret-view' });
+  telemetry.recordTurnEnd(turn('turn-secret-view', [shell('call-secret-view', 'failed', {
+    error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' },
+  })]));
+  const view = readToolFailureTelemetryView(root);
+  assert.equal(view.status, 'available');
+  assert.deepEqual(view.totals, { turnsObserved: 1, failedCalls: 1, recoveredCalls: 0, evidenceGaps: 0 });
+  assert.deepEqual(view.byCategory, [{ category: 'process-spawn-enoent', count: 1 }]);
+  assert.equal(view.recent[0].tool, 'shell');
+  const bytes = JSON.stringify(view);
+  for (const secret of ['callKey', 'agentKey', 'turnKey', 'signature', 'turn-secret-view', 'call-secret-view']) {
+    assert.doesNotMatch(bytes, new RegExp(secret));
+  }
+});
+
+test('reports telemetry not recorded without treating it as corrupt', t => {
+  const root = mkdtempSync(join(tmpdir(), 'slp-tool-telemetry-empty-'));
+  mkdirSync(join(root, 'state'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(readToolFailureTelemetryView(root).status, 'not-recorded');
 });

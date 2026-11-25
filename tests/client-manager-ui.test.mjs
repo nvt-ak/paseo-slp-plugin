@@ -6,6 +6,8 @@ import { FAMILY_IDS } from '../plugin/shared/runtime/families.ts';
 import { act, deferredRpc, loadHooks } from './helpers/client-hooks-harness.mjs';
 
 const A = 'a'.repeat(64), B = 'b'.repeat(64);
+const emptyToolTelemetry = { schemaVersion: 1, status: 'not-recorded', updatedAt: null, totals: null,
+  byCategory: [], byTool: [], recent: [], gaps: [], omitted: { recent: 0, gaps: 0 }, reason: 'not-recorded' };
 export const colors = Object.fromEntries(['foreground', 'foregroundMuted', 'statusDanger', 'statusWarning', 'statusSuccess',
   'surface0', 'surface1', 'surface2', 'border', 'accent', 'accentForeground'].map(key => [key, '#123456']));
 const runtime = over => ({ schemaVersion: 1, target: { hostId: 'host-a', daemonHome: '/canonical/a' }, state: 'ACTIVE',
@@ -133,7 +135,8 @@ test('binding identity distinguishes mismatch, missing read, unbound and verific
   await act(async () => renderer.update(React.createElement(mod.RuntimeIdentity,
     { colors, statusView: runtime({ binding: null, verifiedAt: '2026-10-11T04:00:00Z' }), home: '/typed' })));
   assert.match(text(), /No active binding/);
-  assert.match(text(), /2026-10-11T04:00:00Z/);
+  assert.match(text(), new RegExp(mod.formatTimestamp('2026-10-11T04:00:00Z').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(text(), /2026-10-11T04:00:00Z/);
   assert.doesNotMatch(text(), /Runtime differs from this plugin/);
   assert.doesNotMatch(text(), /Choose Update SLP runtime/);
   await act(async () => renderer.update(React.createElement(mod.RuntimeIdentity, { colors, statusView: null, home: '/typed' })));
@@ -153,6 +156,7 @@ test('Manager starts at Overview, exposes conflicts, keeps drafts across section
       case 'get-peer-pool': return { pool: null, sha256: null, error: null, legacy: null, legacyError: null };
       case 'get-jev': return { jev: { configured: false, enabled: false, capabilities: { routing: false, supervision: false }, provider: null, sha256: null, error: null } };
       case 'get-supervision': return { schemaVersion: 2, config: null, sha256: null, migration: null, observations: [], gates: {}, diagnostics: { droppedEvents: 0, reasons: [] }, unverified: [], error: null };
+      case 'get-tool-failure-telemetry': return emptyToolTelemetry;
       case 'catalog': return { models: [], modes: [], features: [], error: 'fixture catalog unavailable' };
       default: throw new Error(`Unexpected RPC ${contract.name}`);
     }
@@ -184,6 +188,7 @@ async function managerRig(t, extra = {}, adapters = {}, tree = false) {
     if (contract.name === 'get-peer-pool') return Promise.resolve({ pool: null, sha256: null, error: null, legacy: null, legacyError: null });
     if (contract.name === 'get-jev') return Promise.resolve({ jev: null });
     if (contract.name === 'get-supervision') return Promise.resolve({ config: null, observations: [], unverified: [], diagnostics: { droppedEvents: 0, reasons: [] } });
+    if (contract.name === 'get-tool-failure-telemetry') return Promise.resolve(emptyToolTelemetry);
     if (contract.name === 'catalog') return Promise.resolve({ models: [], modes: [], features: [], error: null });
     throw new Error(`Unapproved fixture call ${contract.name}`);
   } };
@@ -208,6 +213,82 @@ async function acknowledge(rig) {
     await act(async () => dialog.findAll(node => node.props.title === title && typeof node.props.onToggle === 'function')[0].props.onToggle(true));
   }
 }
+
+test('Overview shows bounded tool reliability totals, recent failures and evidence gaps', async t => {
+  const telemetry = { schemaVersion: 1, status: 'available', updatedAt: '2026-11-25T15:16:21.546Z',
+    totals: { turnsObserved: 12, failedCalls: 3, recoveredCalls: 2, evidenceGaps: 1 },
+    byCategory: [{ category: 'process-spawn-enoent', count: 3 }],
+    byTool: [{ tool: 'shell', failedCalls: 3, recoveredCalls: 2 }],
+    recent: [{ observedAt: '2026-11-25T15:16:20.000Z', provider: 'slp-codex-peer', tool: 'shell',
+      category: 'process-spawn-enoent', recovered: true, outcome: 'completed' }],
+    gaps: [{ observedAt: '2026-11-25T15:16:21.000Z', provider: 'slp-codex-lead', reason: 'unknown-boundary', outcome: 'unknown' }],
+    omitted: { recent: 0, gaps: 0 }, reason: null };
+  const rig = await managerRig(t, {}, { 'get-tool-failure-telemetry': async () => telemetry }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  const text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Running\. Failures observed\./);
+  assert.match(text, /Evidence weight/);
+  assert.match(text, /Needs attention/);
+  assert.match(text, /Configuration facts/);
+  assert.match(text, /Coverage gaps/);
+  assert.match(text, /Tool reliability/);
+  assert.match(text, /12/);
+  assert.match(text, /process spawn enoent/);
+  assert.match(text, /unknown boundary/);
+  assert.match(text, /Turn boundary could not be verified/);
+  assert.doesNotMatch(text, /callKey|agentKey|turnKey|signature/);
+  const displayed = rig.renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children);
+  assert.ok(displayed.includes(rig.mod.formatTimestamp(telemetry.updatedAt)));
+  assert.ok(displayed.includes(rig.mod.formatTimestamp(telemetry.recent[0].observedAt)));
+  assert.ok(!displayed.includes(telemetry.updatedAt));
+  assert.ok(!displayed.includes(telemetry.recent[0].observedAt));
+  const before = rig.calls.filter(call => call.name === 'get-tool-failure-telemetry').length;
+  const card = rig.renderer.root.findAll(node => node.type.name === 'ToolFailureTelemetryCard')[0];
+  await act(async () => card.props.telemetry.refresh());
+  assert.equal(rig.calls.filter(call => call.name === 'get-tool-failure-telemetry').length, before + 1);
+});
+
+test('Overview never claims verified evidence while tool telemetry is still loading', async t => {
+  const telemetry = deferredRpc();
+  const rig = await managerRig(t, {}, { 'get-tool-failure-telemetry': input => telemetry.rpc(input) }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  let text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Running\. Evidence pending\./);
+  assert.match(text, /Evidence weight/);
+  assert.match(text, /Loading/);
+  assert.doesNotMatch(text, /Running\. Evidence verified\./);
+
+  await act(async () => telemetry.calls[0].resolve({ ...emptyToolTelemetry, status: 'available', updatedAt: '2026-11-25T16:00:00.000Z',
+    totals: { turnsObserved: 1, failedCalls: 0, recoveredCalls: 0, evidenceGaps: 0 }, reason: null }));
+  text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Running\. Binding needs attention\./);
+  assert.doesNotMatch(text, /Running\. Evidence verified\./);
+});
+
+test('Runtime details keeps secondary evidence collapsed and formats operation times', async t => {
+  const operation = { operationId: '11111111-1111-4111-8111-111111111111', kind: 'activate',
+    phase: 'terminal', outcome: 'succeeded', startedAt: '2026-11-25T15:26:15.154Z',
+    updatedAt: '2026-11-25T15:26:16.154Z', completedAt: '2026-11-25T15:26:17.154Z' };
+  const verifiedAt = '2026-11-25T15:26:18.154Z';
+  const rig = await managerRig(t, {}, {}, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime({ verifiedAt, operation, communicationLanguage: 'Vietnamese',
+    families: [{ family: 'codex', availability: 'available', binaryPath: '/usr/bin/codex', observedVersion: '0.17.4' }] })));
+  const card = rig.renderer.root.findAll(node => node.type.name === 'Card' && node.props.title === 'Runtime details')[0];
+  const copy = () => card.findAll(node => node.type === 'Text').flatMap(node => node.children);
+  assert.ok(copy().includes('Last verified'));
+  assert.ok(copy().includes(rig.mod.formatTimestamp(verifiedAt)));
+  assert.ok(copy().includes('1 of 1 available'));
+  assert.ok(copy().includes('activate · succeeded'));
+  assert.ok(copy().includes('Show'));
+  assert.ok(!copy().includes('Vietnamese'));
+  const details = card.findAll(node => node.type.name === 'Collapse')[0];
+  assert.equal(details.props.appearance, 'inline');
+  await act(async () => details.props.onToggle(true));
+  assert.ok(copy().includes('Vietnamese'));
+  assert.ok(copy().includes(rig.mod.formatTimestamp(operation.startedAt)));
+  assert.ok(!copy().includes(operation.startedAt));
+  assert.ok(copy().includes('Hide'));
+});
 
 test('Maintenance prefills the exact recovery subject when Restore before is selected', async t => {
   const recoveryId = 'be7ade94-ed29-43d1-aa94-c850cc7ad50a';
@@ -334,7 +415,13 @@ test('wide Manager uses a compact navigation rail, host context and a header for
   const headers = rig.renderer.root.findAll(node => node.type.name === 'PageHeader');
   assert.deepEqual(headers.map(node => node.props.title),
     ['Overview', 'Profiles', 'Peer pool', 'Custom', 'Language', 'Routing / Jev', 'Supervision', 'Maintenance']);
-  assert.equal(rig.renderer.root.findAll(node => typeof node.props.label === 'string' && node.props.label.startsWith('Open ')).length, 0);
+  assert.deepEqual(rig.renderer.root.findAll(node => node.type === 'Pressable'
+    && typeof node.props.accessibilityLabel === 'string'
+    && /^Open (Profiles|Peer pool|Routing \/ Jev):/.test(node.props.accessibilityLabel)).map(node => node.props.accessibilityLabel), [
+    'Open Profiles: Inspect saved and applied settings',
+    'Open Peer pool: No saved pool',
+    'Open Routing / Jev: Awaiting settings read',
+  ]);
   assert.equal(rig.renderer.root.findAll(node => node.props.title === 'Inspect selected host').length, 0);
 });
 
@@ -560,7 +647,9 @@ test('Jev Overview distinguishes retained draft from saved state until explicit 
   await act(async () => rig.reads.calls[0].resolve(runtime()));
   const select = section => act(async () => rig.renderer.root.findByType('SettingsSelect').props.onValueChange(section));
   const card = () => rig.renderer.root.findAll(node => node.type.name === 'JevCard')[0];
-  const summary = () => rig.renderer.root.findAll(node => node.props.label === 'Jev' && typeof node.props.value === 'string')[0].props.value;
+  const summary = () => rig.renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string'
+    && node.props.accessibilityLabel.startsWith('Open Routing / Jev: '))[0].props.accessibilityLabel
+    .replace('Open Routing / Jev: ', '');
   assert.equal(summary(), 'Disabled');
   await select('jev');
   await act(async () => card().findAll(node => node.props.title === 'Enable Jev' && typeof node.props.onToggle === 'function')[0].props.onToggle(true));
@@ -627,8 +716,7 @@ test('home A→B→A rejects old status/error, clears target drafts and acknowle
   await act(async () => { refresh(); refresh(); });
   await act(async () => rig.reads.calls[5].resolve(runtime({ communicationLanguage: 'newest-refresh' })));
   await act(async () => rig.reads.calls[4].resolve(runtime({ communicationLanguage: 'older-refresh' })));
-  assert.match(JSON.stringify(rig.renderer.toJSON()), /newest-refresh/);
-  assert.doesNotMatch(JSON.stringify(rig.renderer.toJSON()), /older-refresh/);
+  assert.equal(rig.renderer.root.findAll(node => node.type.name === 'OverviewDashboard')[0].props.status.communicationLanguage, 'newest-refresh');
 });
 
 test('host A→B→A mounts fresh Manager lifetimes without carrying a home, draft or late status', async t => {
@@ -640,7 +728,7 @@ test('host A→B→A mounts fresh Manager lifetimes without carrying a home, dra
   await act(async () => rig.reads.calls[1].reject(new Error('obsolete-host-b')));
   assert.doesNotMatch(JSON.stringify(rig.renderer.toJSON()), /obsolete-host-a|obsolete-host-b/);
   await act(async () => rig.reads.calls[2].resolve(runtime({ communicationLanguage: 'current-host-a' })));
-  assert.match(JSON.stringify(rig.renderer.toJSON()), /current-host-a/);
+  assert.equal(rig.renderer.root.findAll(node => node.type.name === 'OverviewDashboard')[0].props.status.communicationLanguage, 'current-host-a');
 });
 
 test('all manager sections and binding retain completed reads on reopen while fresh RPCs are pending', async t => {
@@ -656,6 +744,7 @@ test('all manager sections and binding retain completed reads on reopen while fr
     'get-omniroute': { schemaVersion: 1, omniRoute: { configured: true, baseUrl: 'https://omniroute.ai/v1', models: [{ id: 'route/model', label: 'Route model' }], hasKey: true, keyPermissionsOk: true, sha256: A, error: null } },
     'get-routing-observations': { schemaVersion: 1, scope: 'current-plugin-process', processStartedAt: '2026-09-18T00:00:00Z', observations: [] },
     'get-supervision': { schemaVersion: 2, config: null, sha256: A, observations: [], gates: {}, unverified: [], migration: null, diagnostics: { droppedEvents: 0, reasons: [] }, error: null }, catalog: metadata,
+    'get-tool-failure-telemetry': emptyToolTelemetry,
   };
   mod.paseoState.current = { agents: { list: async () => ({ entries: [] }) }, rpc: (contract, input) => {
     if (!(contract.name in reads)) { mutations.push(contract.name); throw Error('Unexpected mutation'); }

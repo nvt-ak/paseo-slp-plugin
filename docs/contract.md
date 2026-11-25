@@ -223,7 +223,7 @@ configuration; the plugin supplies no tracker settings, RPCs or session overlay.
 | Episode labels, inheritance, metadata limits and analyzer gaps | [Episode metadata](spec/episode-labels.md) | `desk-episode`, `runtime/episode` |
 | Jev routing modes, receipt validation, disclosure and controlled degradation | [Operations](operations.md#jev-assisted-routing-optional) and [CLI](cli.md#route-decide) | `jev`, `runtime/cli/jev-routing` |
 | Capture, rubric, findings and notification safety | [Supervision](spec/supervision-integration.md) | `server/supervision/`, `shared/supervision` |
-| Redacted local tool-failure aggregates, recovery hints and lifecycle evidence gaps | [Operations](operations.md#local-tool-failure-telemetry) | `server/tool-failure-telemetry`, `server/turn-history` |
+| Redacted local tool-failure aggregates, recovery hints, lifecycle evidence gaps and bounded SLP Overview projection | [Operations](operations.md#local-tool-failure-telemetry) | `server/tool-failure-telemetry`, `server/turn-history`, `shared/tool-failure-telemetry`, `client/cards/tool-failure-telemetry` |
 | Briefs, decisions, review mandates, reports and bounded Human reads | [Work coordination](work-coordination.md) | `desk-assignment`, `desk-ownership`, `desk-scope`, `workflow-view` |
 | Planned assignment succession and historical/current owner distinction | [Assignment continuity](work-continuity.md) | `desk-assignment`, `desk-ownership`, `desk-store` |
 | Task queue, capacity, dispatch, integration and finite resource discharge | [Task execution](task-execution.md) | `desk-task*`, `runtime/desk-task-core` |

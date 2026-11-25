@@ -62,12 +62,23 @@ import {
   snapshotEntryCatalog,
 } from '../plugin/shared/snapshot-catalog.ts';
 import { validateCatalog } from '../plugin/server/runtime/cli/routing.ts';
+import { formatTimestamp } from '../plugin/client/format-timestamp.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 const SHA = 'a'.repeat(64);
 const SHA_B = 'b'.repeat(64);
 const OP_ID = '11111111-1111-4111-8111-111111111111';
+
+test('timestamps render in a readable local form while invalid evidence stays literal', () => {
+  const formatted = formatTimestamp('2026-11-25T15:26:15.154Z', { locale: 'en-GB', timeZone: 'UTC' });
+  assert.match(formatted, /25 Nov 2026/);
+  assert.match(formatted, /15:26:15/);
+  assert.match(formatted, /UTC/);
+  assert.doesNotMatch(formatted, /T15:26:15\.154Z/);
+  assert.equal(formatTimestamp('unparseable'), 'unparseable');
+  assert.equal(formatTimestamp(null), 'Unknown');
+});
 
 const operation = (over = {}) => ({
   operationId: OP_ID,

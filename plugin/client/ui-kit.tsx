@@ -509,16 +509,19 @@ export function OptionPicker({ colors, label, hint, options, value, onChange, on
   );
 }
 
-export function Collapse({ colors, title, subtitle, open, onToggle, children }: {
+export function Collapse({ colors, title, subtitle, open, onToggle, children, appearance = "card" }: {
   colors: Colors;
   title: string;
   subtitle?: string;
   open: boolean;
   onToggle(next: boolean): void;
   children: ReactNode;
+  appearance?: "card" | "inline";
 }) {
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface1, borderColor: colors.border }]}>
+    <View style={appearance === "inline"
+      ? [styles.collapseInline, { borderTopColor: colors.border }]
+      : [styles.card, { backgroundColor: colors.surface1, borderColor: colors.border }]}>
       <Pressable
         onPress={() => onToggle(!open)}
         accessibilityRole="button"
@@ -530,11 +533,15 @@ export function Collapse({ colors, title, subtitle, open, onToggle, children }: 
           state.pressed && { opacity: 0.75 },
         ]}
       >
-        <Text style={[styles.collapseChevron, { color: colors.foregroundMuted }]}>{open ? "▾" : "▸"}</Text>
+        {appearance === "inline" ? null
+          : <Text style={[styles.collapseChevron, { color: colors.foregroundMuted }]}>{open ? "▾" : "▸"}</Text>}
         <View style={styles.collapseHeaderText}>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>{title}</Text>
           {subtitle ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{subtitle}</Text> : null}
         </View>
+        {appearance === "inline"
+          ? <Text style={[styles.collapseAction, { color: colors.accent }]}>{open ? "Hide" : "Show"}</Text>
+          : null}
       </Pressable>
       {open ? <View style={styles.collapseBody}>{children}</View> : null}
     </View>
@@ -606,11 +613,17 @@ export function SeatTemplateRow({ colors, archetype, exists, onAdd, onCustom, di
   );
 }
 
-export function KV({ colors, label, value }: { colors: Colors; label: string; value: string }) {
+export function KV({ colors, label, value, valueAccessibilityLabel }: {
+  colors: Colors;
+  label: string;
+  value: string;
+  valueAccessibilityLabel?: string;
+}) {
   return (
     <View style={styles.kvRow}>
       <Text style={[styles.kvLabel, { color: colors.foregroundMuted }]}>{label}</Text>
-      <Text style={[styles.kvValue, { color: colors.foreground }]} selectable>{value}</Text>
+      <Text style={[styles.kvValue, { color: colors.foreground }]} selectable
+        accessibilityLabel={valueAccessibilityLabel}>{value}</Text>
     </View>
   );
 }
@@ -660,6 +673,8 @@ export const styles = StyleSheet.create({
   collapseHeader: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 6, padding: 2 },
   collapseChevron: { fontSize: 14, width: 14 },
   collapseHeaderText: { flex: 1, gap: 2 },
+  collapseInline: { borderTopWidth: 1, paddingTop: 10, gap: 10 },
+  collapseAction: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
   collapseBody: { gap: 10, paddingTop: 2 },
   kvRow: { flexDirection: "row", justifyContent: "space-between", gap: 12 },
   kvLabel: { fontSize: 13 },

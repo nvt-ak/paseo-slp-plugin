@@ -267,6 +267,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'get-routing-observations',
       'get-supervision',
       'get-supervision-status',
+      'get-tool-failure-telemetry',
       'get-workspace-workflow',
       'local-target',
       'reassess-supervision-case',

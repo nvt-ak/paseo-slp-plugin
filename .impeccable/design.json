@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-25T16:45:06Z",
+  "title": "Design System: Paseo SLP Manager",
+  "extensions": {
+    "typographyMeta": {
+      "display": { "displayName": "Evidence conclusion", "purpose": "One evidence-qualified system conclusion in Overview." },
+      "headline": { "displayName": "Page headline", "purpose": "Manager section titles." },
+      "title": { "displayName": "Section title", "purpose": "Evidence and configuration groups." },
+      "body": { "displayName": "Operational body", "purpose": "Explanations, instructions and controls." },
+      "label": { "displayName": "Evidence label", "purpose": "Metrics, badges and field labels." }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": [
+      { "name": "compact", "value": "host-provided layout.compact" }
+    ]
+  },
+  "components": [],
+  "narrative": {
+    "northStar": "The Evidence Specimen",
+    "overview": "The Manager presents operational evidence as a carefully typeset specimen: one qualified conclusion leads, supporting measurements align to a strict rhythm, and detailed records remain available without competing for first attention. It inherits Paseo's active theme and reserves large type for evidence-qualified conclusions.",
+    "keyCharacteristics": [
+      "Evidence-qualified hierarchy instead of equal-weight KPI cards.",
+      "Flat tonal planes, fine dividers and restrained geometry.",
+      "Text and structure carry state in addition to semantic color.",
+      "Progressive detail from conclusion to raw evidence.",
+      "Read-only Overview actions refresh observations or navigate."
+    ],
+    "rules": [
+      { "name": "Host Palette", "body": "Never hardcode brand or status colors inside the plugin; inherit the host theme and preserve its contrast behavior.", "section": "colors" },
+      { "name": "Evidence Is More Than Color", "body": "Every warning, failure and success needs a textual label or structural marker.", "section": "colors" },
+      { "name": "Qualified Display", "body": "Display scale is earned by a current state plus its evidence qualification; ordinary settings never use it.", "section": "typography" },
+      { "name": "Ten-Second Order", "body": "Overall health comes first, followed by attention, runtime and binding, tool reliability, then workspace configuration.", "section": "layout" },
+      { "name": "Flat Evidence", "body": "Operational records remain on flat planes; never use glow, glass or decorative gradients to imply importance.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do lead Overview with one evidence-qualified conclusion and one next-step hierarchy.",
+      "Do preserve exact distinctions between zero, unknown, unavailable, pending and incomplete.",
+      "Do use standard pressables and buttons for navigation, with visible focus and descriptive accessibility labels.",
+      "Do keep mutation controls in their dedicated configuration or maintenance sections.",
+      "Do render timestamps in the viewer's local date, time and timezone while preserving the exact ISO value for accessibility and audit."
+    ],
+    "donts": [
+      "Don't hardcode palette values or assume a light background.",
+      "Don't turn every fact into an equal-weight rounded card.",
+      "Don't nest cards inside cards or use decorative side stripes to manufacture hierarchy.",
+      "Don't claim evidence is verified while its bounded read is pending, missing or incomplete.",
+      "Don't expose commands, paths, raw error text or agent identifiers in reliability telemetry."
+    ]
+  }
+}
