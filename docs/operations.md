@@ -822,6 +822,14 @@ the pool is Human-owned, so escalate rather than retry. Controlled
 degradation: while armed an outage blocks only the dependent delegation; the
 Human disables the capability in the Manager card and Lead judgment resumes.
 
+Routing calls to remote `openrouter` and `typesafe` providers have a 5-second
+deadline per attempt and at most one bounded retry for transient failures.
+`custom` endpoints, including loopback local models, have a 30-second deadline.
+A timed-out custom inference is not automatically submitted a second time: the
+local server may still be unwinding the first request after disconnect, and an
+immediate duplicate would contend for the same model slot. Other transient
+custom failures retain the single bounded retry.
+
 Keys are stored write-only through the UI and disclosed as `hasKey` in status.
 The 0600 file protects against other users, not same-user processes; daemon-home
 integrity remains the boundary. Typed output guarantees shape, not correctness.

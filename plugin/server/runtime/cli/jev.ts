@@ -86,7 +86,7 @@ import type { RuntimeError } from './types.ts';
 // typed questions (noul/choice/score) about a caller-supplied `state` with
 // calibrated probabilities. This module owns ONLY the transport boundary:
 //   - per-daemon config resolution (toggles + key), fail-closed
-//   - request building + fetch with ~5s timeout and at most one bounded retry
+//   - request building + provider-aware fetch deadline and bounded retry policy
 //   - typed-answer validation against the declared question set
 //   - credential-shaped-string redaction before send
 //   - decision-receipt construction + offline consistency verification
@@ -407,6 +407,11 @@ const retryable = (error: JevError) =>
   (error as RuntimeError).code === 'jev-timeout' || (error as RuntimeError).code === 'jev-network' ||
   ((error as RuntimeError).code === 'jev-http' && (error.details?.status === 429 || error.details?.status! >= 500));
 
+const REMOTE_DECISION_TIMEOUT_MS = 5_000;
+const CUSTOM_DECISION_TIMEOUT_MS = 30_000;
+export const routingDecisionTimeoutMs = (provider: Pick<JevProvider, 'kind'>): number =>
+  provider.kind === 'custom' ? CUSTOM_DECISION_TIMEOUT_MS : REMOTE_DECISION_TIMEOUT_MS;
+
 // Remote-controlled HTTP detail is scrubbed by the shared credential rules.
 const httpError = async (response: Response) => {
   let detail = '';
@@ -439,7 +444,11 @@ async function postDecision(provider: JevProvider, key: string | undefined, body
       lastError = (error as Error).name === 'TimeoutError' || (error as Error).name === 'AbortError'
         ? jevError('jev-timeout', `Jev request timed out after ${timeoutMs}ms`)
         : jevError('jev-network', `Jev request failed: ${(error as RuntimeError).message}`);
-      if (attempt <= retries && retryable(lastError)) continue;
+      // A timed-out custom/local model can still be unwinding inference after
+      // the client disconnects. Resubmitting immediately duplicates expensive
+      // work and contends for the same local slot, so only remote providers
+      // automatically retry a deadline failure.
+      if (attempt <= retries && retryable(lastError) && !(provider.kind === 'custom' && (lastError as RuntimeError).code === 'jev-timeout')) continue;
       throw lastError;
     }
     if (!response.ok) {
@@ -452,7 +461,8 @@ async function postDecision(provider: JevProvider, key: string | undefined, body
   throw lastError;
 }
 
-export async function askJev({ provider, key, state, questions, context = {} }: JevRequest, { fetchImpl = fetch, timeoutMs = 5000, retries = 1, now = () => new Date() }: JevOptions = {}) {
+export async function askJev({ provider, key, state, questions, context = {} }: JevRequest, options: JevOptions = {}) {
+  const { fetchImpl = fetch, timeoutMs = routingDecisionTimeoutMs(provider), retries = 1, now = () => new Date() } = options;
   if (typeof state !== 'string' && !record(state) && !Array.isArray(state)) throw jevError('jev-request-invalid', 'state must be a string, object or array');
   if (!record(questions) || Object.keys(questions).length === 0) throw jevError('jev-request-invalid', 'questions must be a nonempty record');
   for (const [name, question] of Object.entries(questions)) validateQuestion(name, question);

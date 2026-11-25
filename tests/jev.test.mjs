@@ -12,7 +12,7 @@ import { install, json, hash } from '../plugin/server/runtime/cli/package.ts';
 import { launchPlan, launchCheck } from '../plugin/server/runtime/cli/launch.ts';
 import { readCatalog, catalogBinding, optionExclusions, ROUTE_DECLINE_CANDIDATE, ROUTE_DECISION_QUESTION } from '../plugin/server/runtime/cli/routing.ts';
 import { routeDecide } from '../plugin/server/runtime/cli/jev-routing.ts';
-import { readJevConfig, readJevKey, resolveJev, verifyReceipt, assertRedacted, askJev, askChoice, askScore, askNoul, JevError, canonicalJson } from '../plugin/server/runtime/cli/jev.ts';
+import { readJevConfig, readJevKey, resolveJev, verifyReceipt, assertRedacted, askJev, askChoice, askScore, askNoul, JevError, canonicalJson, routingDecisionTimeoutMs } from '../plugin/server/runtime/cli/jev.ts';
 import { fakeOrKey, fakeTsKey, fakeAwsKey, fakePem } from './fake-secrets.mjs';
 import { runtimeStatus } from '../plugin/server/runtime/cli/runtime-state.ts';
 
@@ -431,6 +431,21 @@ test('one bounded retry on transient failures — never a loop', async t => {
   const alwaysDown = async () => { calls += 1; return httpFetch(503)(); };
   await assert.rejects(decide(alwaysDown), /HTTP 503/);
   assert.equal(calls, 2, 'at most one retry — the third call never happens');
+});
+
+test('custom routing gets a local-model deadline and does not duplicate timed-out inference', async () => {
+  assert.equal(routingDecisionTimeoutMs({ kind: 'custom' }), 30_000);
+  assert.equal(routingDecisionTimeoutMs({ kind: 'typesafe' }), 5_000);
+  assert.equal(routingDecisionTimeoutMs({ kind: 'openrouter' }), 5_000);
+
+  let calls = 0;
+  await assert.rejects(askChoice({
+    provider: { kind: 'custom', endpoint: 'http://127.0.0.1:1234/v1/systemone', model: 'local-jev' },
+    state: { task: 'pick' }, name: 'q', instructions: 'pick one', criteria: { a: 'first' },
+  }, {
+    fetchImpl: async () => { calls += 1; return timeoutFail(); },
+  }), error => error instanceof JevError && error.code === 'jev-timeout' && /30000ms/.test(error.message));
+  assert.equal(calls, 1, 'a local inference that reaches its deadline is not submitted twice');
 });
 
 test('transient retries resend the same payload with a fresh timeout and record the successful attempt', async () => {
