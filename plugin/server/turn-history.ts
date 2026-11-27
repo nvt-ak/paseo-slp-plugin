@@ -40,15 +40,20 @@ export type TurnHistoryApi = {
   } };
 };
 
-// 0.13+ turn-ended hooks no longer carry history. One bounded tail read
-// supplies evidence only when BOTH edges of the exact turn are visible.
-// Truncated, unlabelled or failed reads cannot establish an observation.
-export async function readTurnHistoryObservation(event: HookTurnEnded | TurnEndedWithTimeline, paseo: TurnHistoryApi,
-  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500): Promise<TurnHistoryObservation> {
-  if (signal.aborted) return { state: "gap", reason: "aborted" };
-  const legacyTimeline = "timeline" in event && Array.isArray(event.timeline) ? event.timeline : [];
-  if (legacyTimeline.length) return { state: "observed", event: event as TurnEndedWithTimeline }; // Legacy hosts retain their payload contract.
-  if (event.turnId === null) return { state: "gap", reason: "missing-turn-id" };
+const transientGaps = new Set<TurnHistoryGapReason>([
+  "timeout", "history-rejected", "page-reset", "stale-cursor", "page-gap",
+  "turn-not-found", "truncated-end", "unknown-boundary",
+]);
+
+const pause = (delayMs: number, signal: AbortSignal) => new Promise<boolean>(resolve => {
+  if (signal.aborted) { resolve(false); return; }
+  const timer = setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(true); }, delayMs);
+  const aborted = () => { clearTimeout(timer); resolve(false); };
+  signal.addEventListener("abort", aborted, { once: true });
+});
+
+async function readOnce(event: HookTurnEnded, paseo: TurnHistoryApi, signal: AbortSignal,
+  timeoutMs: number): Promise<TurnHistoryObservation> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;
   try {
@@ -96,8 +101,28 @@ export async function readTurnHistoryObservation(event: HookTurnEnded | TurnEnde
   }
 }
 
+// 0.13+ turn-ended hooks no longer carry history. Bounded tail reads supply
+// evidence only when BOTH edges of the exact turn are visible. A small retry
+// budget absorbs eventual-consistency gaps; persistent ambiguity stays a gap.
+export async function readTurnHistoryObservation(event: HookTurnEnded | TurnEndedWithTimeline, paseo: TurnHistoryApi,
+  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500,
+  retryDelaysMs: readonly number[] = [25, 75]): Promise<TurnHistoryObservation> {
+  if (signal.aborted) return { state: "gap", reason: "aborted" };
+  const legacyTimeline = "timeline" in event && Array.isArray(event.timeline) ? event.timeline : [];
+  if (legacyTimeline.length) return { state: "observed", event: event as TurnEndedWithTimeline }; // Legacy hosts retain their payload contract.
+  if (event.turnId === null) return { state: "gap", reason: "missing-turn-id" };
+  let observation = await readOnce(event, paseo, signal, timeoutMs);
+  for (const delayMs of retryDelaysMs) {
+    if (observation.state === "observed" || !transientGaps.has(observation.reason) || signal.aborted) return observation;
+    if (!await pause(delayMs, signal)) return { state: "gap", reason: "aborted" };
+    observation = await readOnce(event, paseo, signal, timeoutMs);
+  }
+  return observation;
+}
+
 export async function readTurnHistory(event: HookTurnEnded | TurnEndedWithTimeline, paseo: TurnHistoryApi,
-  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500): Promise<TurnEndedWithTimeline | null> {
-  const observation = await readTurnHistoryObservation(event, paseo, signal, timeoutMs);
+  signal: AbortSignal = new AbortController().signal, timeoutMs = 1500,
+  retryDelaysMs: readonly number[] = [25, 75]): Promise<TurnEndedWithTimeline | null> {
+  const observation = await readTurnHistoryObservation(event, paseo, signal, timeoutMs, retryDelaysMs);
   return observation.state === "observed" ? observation.event : null;
 }

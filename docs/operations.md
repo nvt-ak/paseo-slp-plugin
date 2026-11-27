@@ -963,28 +963,42 @@ belongs to the plugin because only the host lifecycle and exact turn timeline ca
 observe tool results; protocol and repository harnesses cannot reconstruct a
 missing callback reliably.
 
-The aggregate counts failed calls by a small allowlist of categories
-(`process-spawn-enoent`, `nonzero-exit`, `timeout`, `permission`, `network`,
-`schema`, `unknown`), safe tool name and managed provider. It stores only SHA-256
-opaque keys for agent, turn and call deduplication. It does **not** store raw
-commands, inputs, outputs, working directories, error text, titles or original
-agent/turn/call identifiers. Invalid existing JSON fails closed and is not
-overwritten; telemetry failure never blocks Desk delivery.
+Schema 2 counts every observed terminal tool call and separates three meanings:
+host/infrastructure failures, tool/domain rejections, and shell command non-zero
+exits. Its allowlisted categories include process spawn, timeout, permission,
+network, schema, route drift, invalid record, capability gap, revision conflict,
+execution unknown and non-zero exit. Structured rejection codes are exposed only
+from that allowlist. The aggregate also keeps hourly buckets for rolling 24-hour
+and 7-day views, safe tool/provider breakdowns, and unclassified/evidence-gap
+counters. It stores only SHA-256 opaque keys for agent, turn and call correlation
+and deduplication. It does **not** store raw commands, inputs, outputs, working
+directories, error text, titles or original agent/turn/call identifiers. Invalid
+existing JSON fails closed and is not overwritten; telemetry failure never
+blocks Desk delivery.
+
+On first write after upgrade, a valid schema-1 file is migrated. Its historical
+failed/recovered/gap counters remain visible as a separate legacy summary and are
+not mixed into schema-2 rates: schema 1 classified unlike outcomes together and
+treated later same-tool success as recovery.
 
 The SLP manager reads a separate bounded projection through the read-only
 `get-tool-failure-telemetry` RPC and renders it in **Overview → Tool reliability**.
-The card shows totals, failure categories, safe tool/provider labels, recent recovery hints and
-evidence gaps. It never receives the opaque correlation hashes, signatures, active-turn state or
-raw evidence. Use **Refresh** on that card after reproducing a failure; plugin or daemon source
-changes still require the normal plugin reload before the new UI/server code is active.
+The card leads with rolling 24-hour total calls and infrastructure-failure rate,
+then reports tool rejections, command non-zero exits, the 7-day window, safe
+tool/provider labels, recovery evidence and coverage gaps. It never receives the
+opaque correlation hashes, signatures, active-turn state or raw evidence. Use
+**Refresh** after reproducing a failure; plugin or daemon source changes still
+require the normal plugin reload before the new UI/server code is active.
 
-A later successful call by the same agent using the same safe tool name marks the
-newest unresolved incident as `same-agent-tool-later-success`. This is a recovery
-hint, not proof that the exact request was retried. Missing/rejected/truncated
-turn history, a new turn/close arriving before the prior end, and a persisted
-active turn found after observer restart are counted as evidence gaps instead
-of being silently treated as zero failures. A hard daemon stop can therefore
-be recognized only after the next plugin start, provided the turn-start record
+Only a successful call carrying an explicit retry reference to the failed call
+is counted as an exact recovery. A later success by the same agent and exact tool
+identity within ten minutes is displayed only as a later-success hint. Turn
+history reads make two short bounded retries for transient timeout, rejection,
+cursor/page and eventual-consistency gaps; persistent missing, rejected,
+truncated or ambiguous history remains an evidence gap. A new turn/close arriving
+before the prior end, and a persisted active turn found after observer restart,
+are likewise gaps rather than zero failures. A hard daemon stop can therefore be
+recognized only after the next plugin start, provided the turn-start record
 reached disk.
 
 ### Desk bridge availability

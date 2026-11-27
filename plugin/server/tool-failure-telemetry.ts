@@ -12,16 +12,15 @@ export const TOOL_FAILURE_TELEMETRY_FILE = join("state", "tool-failure-telemetry
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_RECENT = 200;
 const MAX_GAPS = 100;
-const MAX_PROCESSED = 2048;
+const MAX_PROCESSED = 4096;
+const MAX_HOUR_BUCKETS = 8 * 24;
+const LATER_SUCCESS_WINDOW_MS = 10 * 60 * 1000;
 
-export type ToolFailureCategory =
-  | "process-spawn-enoent"
-  | "nonzero-exit"
-  | "timeout"
-  | "permission"
-  | "network"
-  | "schema"
-  | "unknown";
+export type ToolOutcomeClass = "infrastructure-failure" | "tool-rejection" | "command-nonzero";
+export type ToolOutcomeCategory =
+  | "process-spawn-enoent" | "timeout" | "permission" | "network" | "infrastructure-unknown"
+  | "schema" | "route-drift" | "invalid-record" | "capability-gap" | "revision-conflict"
+  | "execution-unknown" | "tool-rejection-other" | "nonzero-exit";
 
 type TelemetryGapReason = TurnHistoryGapReason
   | "agent-closed-before-turn-end"
@@ -31,21 +30,45 @@ type TelemetryGapReason = TurnHistoryGapReason
 type HookTurnStarted = PluginLifecycleEvents["agent.turn_started"];
 type HookAgentClosed = PluginLifecycleEvents["agent.closed"];
 
-interface FailureClassification {
-  category: ToolFailureCategory;
-  signature: string;
+export interface ToolOutcomeClassification {
+  outcomeClass: ToolOutcomeClass;
+  category: ToolOutcomeCategory;
+  code: string | null;
+  classified: boolean;
 }
-interface FailureEntry {
+interface Counters {
+  turnsObserved: number;
+  totalCalls: number;
+  infrastructureFailures: number;
+  toolRejections: number;
+  commandNonzero: number;
+  exactRecoveries: number;
+  laterSuccessHints: number;
+  evidenceGaps: number;
+  unclassified: number;
+}
+interface Breakdown {
+  totalCalls: number;
+  infrastructureFailures: number;
+  toolRejections: number;
+  commandNonzero: number;
+  exactRecoveries: number;
+  laterSuccessHints: number;
+}
+interface IncidentEntry {
   callKey: string;
+  retryKey: string;
   agentKey: string;
   turnKey: string;
+  toolKey: string;
   observedAt: string;
   provider: string;
   tool: string;
-  category: ToolFailureCategory;
-  signature: string;
-  recovered: boolean;
-  recovery: "same-agent-tool-later-success" | null;
+  outcomeClass: ToolOutcomeClass;
+  category: ToolOutcomeCategory;
+  code: string | null;
+  exactRecovery: boolean;
+  laterSuccessHint: boolean;
   outcome: "completed" | "failed" | "canceled";
 }
 interface GapEntry {
@@ -62,15 +85,26 @@ interface ActiveTurn {
   provider: string;
   startedAt: string;
 }
+interface HourBucket extends Counters { hourStart: string }
+interface LegacySummary {
+  migratedAt: string;
+  turnsObserved: number;
+  failedCalls: number;
+  recoveredCalls: number;
+  evidenceGaps: number;
+}
 export interface ToolFailureTelemetryState {
-  schemaVersion: 1;
+  schemaVersion: 2;
+  startedAt: string;
   updatedAt: string;
-  totals: { turnsObserved: number; failedCalls: number; recoveredCalls: number; evidenceGaps: number };
-  byCategory: Partial<Record<ToolFailureCategory, number>>;
-  byTool: Record<string, { failedCalls: number; recoveredCalls: number }>;
-  byProvider: Record<string, { turnsObserved: number; failedCalls: number; recoveredCalls: number; evidenceGaps: number }>;
-  recent: FailureEntry[];
+  totals: Counters;
+  byCategory: Partial<Record<ToolOutcomeCategory, number>>;
+  byTool: Record<string, Breakdown>;
+  byProvider: Record<string, Breakdown>;
+  recent: IncidentEntry[];
   gaps: GapEntry[];
+  hourBuckets: HourBucket[];
+  legacy: LegacySummary | null;
   processedTurns: string[];
   processedCalls: string[];
   active: Record<string, ActiveTurn>;
@@ -81,97 +115,162 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const hash = (...parts: string[]) => createHash("sha256").update(parts.join("\0"), "utf8").digest("hex");
 const ownedProviders = new Set(OWNED_PROVIDER_IDS);
 const safeProvider = (provider: string) => ownedProviders.has(provider) ? provider : "slp-managed";
-const toolName = (item: ToolCallTimelineItem) => {
-  const detail: unknown = item.detail;
-  const detailType = isRecord(detail) && typeof detail.type === "string" ? detail.type.toLowerCase() : "";
-  const name = item.name.toLowerCase();
+const count = (candidate: unknown) => typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate >= 0;
+const digest = (candidate: unknown) => typeof candidate === "string" && /^[a-f0-9]{64}$/.test(candidate);
+const validTime = (candidate: unknown) => typeof candidate === "string" && Number.isFinite(Date.parse(candidate));
+
+const emptyCounters = (): Counters => ({
+  turnsObserved: 0, totalCalls: 0, infrastructureFailures: 0, toolRejections: 0,
+  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0, evidenceGaps: 0, unclassified: 0,
+});
+const emptyBreakdown = (): Breakdown => ({
+  totalCalls: 0, infrastructureFailures: 0, toolRejections: 0,
+  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0,
+});
+const counterFields = Object.keys(emptyCounters()) as (keyof Counters)[];
+const breakdownFields = Object.keys(emptyBreakdown()) as (keyof Breakdown)[];
+const validCounters = (value: unknown): value is Counters => isRecord(value)
+  && counterFields.every(field => count(value[field]));
+const validBreakdown = (value: unknown): value is Breakdown => isRecord(value)
+  && breakdownFields.every(field => count(value[field]));
+
+const detailTypeOf = (item: ToolCallTimelineItem) =>
+  isRecord(item.detail) && typeof item.detail.type === "string" ? item.detail.type.toLowerCase() : "";
+export const safeToolName = (item: ToolCallTimelineItem) => {
+  const detailType = detailTypeOf(item);
+  const name = item.name.trim().toLowerCase();
   if (detailType === "shell" || /^(shell|bash|exec|exec_command)$/.test(name)) return "shell";
   if (/^(read|file_read|cat)$/.test(detailType) || /^(read|file_read|cat)$/.test(name)) return "read";
   if (/^(write|file_write)$/.test(detailType) || /^(write|file_write)$/.test(name)) return "write";
   if (/^(edit|apply_patch)$/.test(detailType) || /^(edit|apply_patch)$/.test(name)) return "edit";
   if (/^(search|grep|rg|find)$/.test(detailType) || /^(search|grep|rg|find)$/.test(name)) return "search";
   if (/^(web|browser|http|fetch)$/.test(detailType) || /^(web|browser|http|fetch)$/.test(name)) return "network";
-  if (name.startsWith("mcp") || name.includes("__")) return "mcp";
+  if (detailType === "worktree_setup") return "workspace";
+  if (detailType === "sub_agent" || /^(check|read|create|send|archive|list|update) agent/.test(name)) return "agent-control";
+  if (name.startsWith("mcp") || name.includes("__") || /^[a-z0-9_-]+[./][a-z0-9_.-]+$/.test(name)) return "mcp";
   return "unknown";
 };
+const toolIdentity = (item: ToolCallTimelineItem) => hash("tool", detailTypeOf(item), item.name.trim().toLowerCase());
 const exitCode = (item: ToolCallTimelineItem): number | null => {
   const detail: unknown = item.detail;
-  if (!isRecord(detail)) return null;
-  return typeof detail.exitCode === "number" ? detail.exitCode : null;
+  return isRecord(detail) && typeof detail.exitCode === "number" ? detail.exitCode : null;
+};
+const outputOf = (item: ToolCallTimelineItem): unknown => {
+  const detail: unknown = item.detail;
+  return isRecord(detail) ? detail.output : undefined;
 };
 const outputIsError = (item: ToolCallTimelineItem): boolean => {
-  const detail: unknown = item.detail;
-  if (!isRecord(detail) || !isRecord(detail.output)) return false;
-  if (detail.output.isError === true) return true;
-  return isRecord(detail.output.result) && detail.output.result.isError === true;
+  const output = outputOf(item);
+  if (!isRecord(output)) return false;
+  if (output.isError === true) return true;
+  return isRecord(output.result) && output.result.isError === true;
 };
 function errorText(value: unknown, depth = 0): string {
-  if (depth > 4 || value === null || value === undefined) return "";
+  if (depth > 5 || value === null || value === undefined) return "";
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map(item => errorText(item, depth + 1)).join(" ");
   if (!isRecord(value)) return "";
-  return [value.message, value.code, value.text, value.error, value.content]
+  return [value.message, value.code, value.slpCode, value.text, value.error, value.content, value.data, value.result]
     .map(item => errorText(item, depth + 1)).join(" ");
 }
+function candidateCodes(value: unknown, depth = 0): string[] {
+  if (depth > 5 || value === null || value === undefined) return [];
+  if (Array.isArray(value)) return value.flatMap(item => candidateCodes(item, depth + 1));
+  if (!isRecord(value)) return [];
+  const direct = [value.code, value.slpCode].filter(item => typeof item === "string") as string[];
+  return [...direct, ...Object.values(value).flatMap(item => candidateCodes(item, depth + 1))];
+}
+const safeCode = (item: ToolCallTimelineItem): string | null => {
+  const allowed = new Set(["ROUTE_DRIFT", "INVALID_RECORD", "CAPABILITY_GAP", "REVISION_CONFLICT", "EXECUTION_UNKNOWN"]);
+  for (const candidate of candidateCodes([item.error, outputOf(item)])) {
+    const normalized = candidate.trim().toUpperCase().replaceAll("-", "_");
+    if (allowed.has(normalized)) return normalized;
+  }
+  return null;
+};
 
-export function classifyToolFailure(item: AgentTimelineItem): FailureClassification | null {
+export function classifyToolFailure(item: AgentTimelineItem): ToolOutcomeClassification | null {
   if (item.type !== "tool_call") return null;
   const code = exitCode(item);
-  const failed = item.status === "failed" || (code !== null && code !== 0) || outputIsError(item);
-  if (!failed) return null;
-  const text = errorText(item.error).toLowerCase();
-  let category: ToolFailureCategory = "unknown";
-  if (/enoent|no such file or directory|failed to create unified exec process|createprocess.*error 2/.test(text)) {
-    category = "process-spawn-enoent";
-  } else if (/timed?\s*out|timeout|deadline exceeded|etimedout/.test(text)) {
-    category = "timeout";
-  } else if (/permission denied|not permitted|sandbox|eacces|eperm/.test(text)) {
-    category = "permission";
-  } else if (/enotfound|econnrefused|econnreset|network|dns|socket|fetch failed/.test(text)) {
-    category = "network";
-  } else if (/schema|validation|invalid (request|argument|input)|parse error/.test(text)) {
-    category = "schema";
-  } else if (code !== null && code !== 0) {
-    category = "nonzero-exit";
+  const text = errorText([item.error, outputOf(item)]).toLowerCase();
+  const structuredCode = safeCode(item);
+  const explicitFailure = item.status === "failed" || outputIsError(item);
+  if (explicitFailure && /enoent|no such file or directory|failed to create unified exec process|createprocess.*error 2/.test(text)) {
+    return { outcomeClass: "infrastructure-failure", category: "process-spawn-enoent", code: null, classified: true };
   }
-  return { category, signature: category };
+  if (explicitFailure && /timed?\s*out|timeout|deadline exceeded|etimedout/.test(text)) {
+    return { outcomeClass: "infrastructure-failure", category: "timeout", code: null, classified: true };
+  }
+  if (explicitFailure && /permission denied|not permitted|sandbox|eacces|eperm/.test(text)) {
+    return { outcomeClass: "infrastructure-failure", category: "permission", code: null, classified: true };
+  }
+  if (explicitFailure && /enotfound|econnrefused|econnreset|network|dns|socket|fetch failed/.test(text)) {
+    return { outcomeClass: "infrastructure-failure", category: "network", code: null, classified: true };
+  }
+  if (outputIsError(item) || structuredCode !== null
+    || (safeToolName(item) === "mcp" && /schema|validation|invalid (request|argument|input)|parse error/.test(text))) {
+    const category: ToolOutcomeCategory = structuredCode === "ROUTE_DRIFT" ? "route-drift"
+      : structuredCode === "INVALID_RECORD" ? "invalid-record"
+        : structuredCode === "CAPABILITY_GAP" ? "capability-gap"
+          : structuredCode === "REVISION_CONFLICT" ? "revision-conflict"
+            : structuredCode === "EXECUTION_UNKNOWN" ? "execution-unknown"
+              : /schema|validation|invalid (request|argument|input)|parse error/.test(text) ? "schema"
+                : "tool-rejection-other";
+    return { outcomeClass: "tool-rejection", category, code: structuredCode,
+      classified: category !== "tool-rejection-other" };
+  }
+  if (item.status === "failed") {
+    return { outcomeClass: "infrastructure-failure", category: "infrastructure-unknown", code: null, classified: false };
+  }
+  if (code !== null && code !== 0) {
+    return { outcomeClass: "command-nonzero", category: "nonzero-exit", code: null, classified: true };
+  }
+  return null;
 }
 
-function initialState(now: Date): ToolFailureTelemetryState {
-  return {
-    schemaVersion: 1,
-    updatedAt: now.toISOString(),
-    totals: { turnsObserved: 0, failedCalls: 0, recoveredCalls: 0, evidenceGaps: 0 },
-    byCategory: {}, byTool: {}, byProvider: {}, recent: [], gaps: [],
-    processedTurns: [], processedCalls: [], active: {},
-  };
-}
-function validState(value: unknown): value is ToolFailureTelemetryState {
+const validLegacyV1 = (value: unknown): value is Record<string, unknown> => {
   if (!isRecord(value) || value.schemaVersion !== 1 || !isRecord(value.totals)) return false;
   const totals = value.totals;
-  const count = (candidate: unknown) => typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate >= 0;
-  const digest = (candidate: unknown) => typeof candidate === "string" && /^[a-f0-9]{64}$/.test(candidate);
-  const bucket = (candidate: unknown, fields: string[]) => isRecord(candidate)
-    && fields.every(field => count(candidate[field]));
-  const stringArray = (candidate: unknown, limit: number) => Array.isArray(candidate) && candidate.length <= limit
-    && candidate.every(digest);
-  return typeof value.updatedAt === "string"
-    && [totals.turnsObserved, totals.failedCalls, totals.recoveredCalls, totals.evidenceGaps].every(count)
-    && isRecord(value.byCategory) && Object.values(value.byCategory).every(count)
-    && isRecord(value.byTool) && Object.values(value.byTool).every(item => bucket(item, ["failedCalls", "recoveredCalls"]))
-    && isRecord(value.byProvider) && Object.values(value.byProvider)
-      .every(item => bucket(item, ["turnsObserved", "failedCalls", "recoveredCalls", "evidenceGaps"]))
-    && Array.isArray(value.recent) && value.recent.length <= MAX_RECENT
-    && value.recent.every(item => isRecord(item) && digest(item.callKey) && digest(item.agentKey) && digest(item.turnKey))
-    && Array.isArray(value.gaps) && value.gaps.length <= MAX_GAPS
-    && value.gaps.every(item => isRecord(item) && digest(item.gapKey) && digest(item.agentKey) && digest(item.turnKey))
-    && stringArray(value.processedTurns, MAX_PROCESSED) && stringArray(value.processedCalls, MAX_PROCESSED)
+  return [totals.turnsObserved, totals.failedCalls, totals.recoveredCalls, totals.evidenceGaps].every(count)
+    && Array.isArray(value.processedTurns) && value.processedTurns.every(digest)
+    && Array.isArray(value.processedCalls) && value.processedCalls.every(digest)
+    && isRecord(value.active);
+};
+const migrateLegacyV1 = (value: Record<string, unknown>, at: Date): ToolFailureTelemetryState => {
+  const totals = value.totals as Record<string, number>;
+  const active = Object.fromEntries(Object.entries(value.active as Record<string, unknown>).filter(([agentKey, row]) =>
+    digest(agentKey) && isRecord(row) && digest(row.turnKey) && typeof row.provider === "string" && validTime(row.startedAt))) as Record<string, ActiveTurn>;
+  const migratedAt = at.toISOString();
+  return {
+    schemaVersion: 2, startedAt: migratedAt, updatedAt: migratedAt, totals: emptyCounters(),
+    byCategory: {}, byTool: {}, byProvider: {}, recent: [], gaps: [], hourBuckets: [],
+    legacy: { migratedAt, turnsObserved: totals.turnsObserved, failedCalls: totals.failedCalls,
+      recoveredCalls: totals.recoveredCalls, evidenceGaps: totals.evidenceGaps },
+    processedTurns: (value.processedTurns as string[]).slice(-MAX_PROCESSED),
+    processedCalls: (value.processedCalls as string[]).slice(-MAX_PROCESSED), active,
+  };
+};
+const validState = (value: unknown): value is ToolFailureTelemetryState => {
+  if (!isRecord(value) || value.schemaVersion !== 2 || !validTime(value.startedAt) || !validTime(value.updatedAt)
+    || !validCounters(value.totals) || !isRecord(value.byCategory) || !isRecord(value.byTool)
+    || !Object.values(value.byTool).every(validBreakdown) || !isRecord(value.byProvider)
+    || !Object.values(value.byProvider).every(validBreakdown)) return false;
+  if (!Array.isArray(value.recent) || value.recent.length > MAX_RECENT || !value.recent.every(item =>
+    isRecord(item) && digest(item.callKey) && digest(item.retryKey) && digest(item.agentKey)
+    && digest(item.turnKey) && digest(item.toolKey) && validTime(item.observedAt))) return false;
+  if (!Array.isArray(value.gaps) || value.gaps.length > MAX_GAPS || !value.gaps.every(item =>
+    isRecord(item) && digest(item.gapKey) && digest(item.agentKey) && digest(item.turnKey) && validTime(item.observedAt))) return false;
+  if (!Array.isArray(value.hourBuckets) || value.hourBuckets.length > MAX_HOUR_BUCKETS || !value.hourBuckets.every(item =>
+    isRecord(item) && validTime(item.hourStart) && validCounters(item))) return false;
+  if (value.legacy !== null && (!isRecord(value.legacy) || !validTime(value.legacy.migratedAt)
+    || ![value.legacy.turnsObserved, value.legacy.failedCalls, value.legacy.recoveredCalls, value.legacy.evidenceGaps].every(count))) return false;
+  return Array.isArray(value.processedTurns) && value.processedTurns.length <= MAX_PROCESSED && value.processedTurns.every(digest)
+    && Array.isArray(value.processedCalls) && value.processedCalls.length <= MAX_PROCESSED && value.processedCalls.every(digest)
     && isRecord(value.active) && Object.entries(value.active).every(([agentKey, item]) =>
-      digest(agentKey) && isRecord(item) && digest(item.turnKey)
-      && typeof item.provider === "string" && typeof item.startedAt === "string");
-}
+      digest(agentKey) && isRecord(item) && digest(item.turnKey) && typeof item.provider === "string" && validTime(item.startedAt));
+};
 
-export function readToolFailureTelemetry(stableRoot: string): ToolFailureTelemetryState {
+export function readToolFailureTelemetry(stableRoot: string, migrationTime = new Date()): ToolFailureTelemetryState {
   const file = join(stableRoot, TOOL_FAILURE_TELEMETRY_FILE);
   let raw: string;
   try {
@@ -183,8 +282,9 @@ export function readToolFailureTelemetry(stableRoot: string): ToolFailureTelemet
   if (Buffer.byteLength(raw, "utf8") > MAX_FILE_BYTES) throw new Error("invalid tool failure telemetry");
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!validState(parsed)) throw new Error("invalid");
-    return parsed;
+    if (validState(parsed)) return parsed;
+    if (validLegacyV1(parsed)) return migrateLegacyV1(parsed, migrationTime);
+    throw new Error("invalid");
   } catch {
     throw new Error("invalid tool failure telemetry");
   }
@@ -192,21 +292,22 @@ export function readToolFailureTelemetry(stableRoot: string): ToolFailureTelemet
 
 const unavailableView = (status: "not-recorded" | "unavailable",
   reason: "not-recorded" | "invalid-state"): GetToolFailureTelemetryResult => ({
-  schemaVersion: 1,
-  status,
-  updatedAt: null,
-  totals: null,
-  byCategory: [],
-  byTool: [],
-  recent: [],
-  gaps: [],
-  omitted: { recent: 0, gaps: 0 },
-  reason,
+  schemaVersion: 2, status, startedAt: null, updatedAt: null, totals: null, windows: null, legacy: null,
+  byCategory: [], byTool: [], byProvider: [], recent: [], gaps: [], omitted: { recent: 0, gaps: 0 }, reason,
 });
+const sumWindow = (state: ToolFailureTelemetryState, hours: number, to: Date) => {
+  const from = new Date(to.getTime() - hours * 60 * 60 * 1000);
+  const totals = emptyCounters();
+  for (const bucket of state.hourBuckets) {
+    const bucketTime = Date.parse(bucket.hourStart);
+    if (bucketTime < from.getTime() || bucketTime > to.getTime()) continue;
+    for (const field of counterFields) totals[field] += bucket[field];
+  }
+  return { from: from.toISOString(), to: to.toISOString(), ...totals };
+};
 
-/** Bounded, read-only projection for the SLP screen. Internal correlation
- * hashes, signatures and active-turn state never cross the RPC boundary. */
-export function readToolFailureTelemetryView(stableRoot: string): GetToolFailureTelemetryResult {
+/** Bounded, read-only projection. Internal identities and correlation hashes never cross the RPC boundary. */
+export function readToolFailureTelemetryView(stableRoot: string, viewTime = new Date()): GetToolFailureTelemetryResult {
   let state: ToolFailureTelemetryState;
   try {
     state = readToolFailureTelemetry(stableRoot);
@@ -216,71 +317,93 @@ export function readToolFailureTelemetryView(stableRoot: string): GetToolFailure
       : unavailableView("unavailable", "invalid-state");
   }
   const recent = state.recent.slice(-20).reverse().map(entry => ({
-    observedAt: entry.observedAt,
-    provider: entry.provider,
-    tool: entry.tool,
-    category: entry.category,
-    recovered: entry.recovered,
-    outcome: entry.outcome,
+    observedAt: entry.observedAt, provider: entry.provider, tool: entry.tool,
+    outcomeClass: entry.outcomeClass, category: entry.category, code: entry.code,
+    exactRecovery: entry.exactRecovery, laterSuccessHint: entry.laterSuccessHint, outcome: entry.outcome,
   }));
   const gaps = state.gaps.slice(-20).reverse().map(entry => ({
-    observedAt: entry.observedAt,
-    provider: entry.provider,
-    reason: entry.reason,
-    outcome: entry.outcome,
+    observedAt: entry.observedAt, provider: entry.provider, reason: entry.reason, outcome: entry.outcome,
   }));
   const projected = {
-    schemaVersion: 1 as const,
-    status: "available" as const,
-    updatedAt: state.updatedAt,
-    totals: state.totals,
-    byCategory: Object.entries(state.byCategory)
-      .map(([category, count]) => ({ category, count: count ?? 0 }))
+    schemaVersion: 2 as const, status: "available" as const, startedAt: state.startedAt, updatedAt: state.updatedAt,
+    totals: state.totals, windows: { last24Hours: sumWindow(state, 24, viewTime), last7Days: sumWindow(state, 168, viewTime) },
+    legacy: state.legacy,
+    byCategory: Object.entries(state.byCategory).map(([category, value]) => ({ category, count: value ?? 0 }))
       .sort((a, b) => b.count - a.count),
-    byTool: Object.entries(state.byTool)
-      .map(([tool, counts]) => ({ tool, ...counts }))
-      .sort((a, b) => b.failedCalls - a.failedCalls || a.tool.localeCompare(b.tool))
-      .slice(0, 8),
-    recent,
-    gaps,
-    omitted: {
-      recent: Math.max(0, state.recent.length - recent.length),
-      gaps: Math.max(0, state.gaps.length - gaps.length),
-    },
+    byTool: Object.entries(state.byTool).map(([tool, counts]) => ({ tool, ...counts }))
+      .sort((a, b) => b.infrastructureFailures - a.infrastructureFailures || b.toolRejections - a.toolRejections
+        || b.commandNonzero - a.commandNonzero || a.tool.localeCompare(b.tool)).slice(0, 8),
+    byProvider: Object.entries(state.byProvider).map(([provider, counts]) => ({ provider, ...counts }))
+      .sort((a, b) => b.infrastructureFailures - a.infrastructureFailures || b.toolRejections - a.toolRejections
+        || b.commandNonzero - a.commandNonzero || a.provider.localeCompare(b.provider)).slice(0, 8),
+    recent, gaps,
+    omitted: { recent: Math.max(0, state.recent.length - recent.length), gaps: Math.max(0, state.gaps.length - gaps.length) },
     reason: null,
   };
   const parsed = ToolFailureTelemetryView.safeParse(projected);
   return parsed.success ? parsed.data : unavailableView("unavailable", "invalid-state");
 }
 
-export function createToolFailureTelemetry(options: {
-  stableRoot: string;
-  now?: () => Date;
-  uuid?: () => string;
-}) {
+function initialState(now: Date): ToolFailureTelemetryState {
+  const startedAt = now.toISOString();
+  return { schemaVersion: 2, startedAt, updatedAt: startedAt, totals: emptyCounters(), byCategory: {}, byTool: {},
+    byProvider: {}, recent: [], gaps: [], hourBuckets: [], legacy: null,
+    processedTurns: [], processedCalls: [], active: {} };
+}
+const retryReference = (item: ToolCallTimelineItem): string | null => {
+  const metadata = item.metadata;
+  if (!isRecord(metadata)) return null;
+  for (const key of ["retryOfCallId", "retry_of_call_id", "retryOf"]) {
+    if (typeof metadata[key] === "string" && metadata[key].length > 0) return metadata[key];
+  }
+  return null;
+};
+
+export function createToolFailureTelemetry(options: { stableRoot: string; now?: () => Date; uuid?: () => string }) {
   const now = options.now ?? (() => new Date());
   const uuid = options.uuid ?? randomUUID;
   let state: ToolFailureTelemetryState;
+  const loadedAt = now();
   try {
-    state = readToolFailureTelemetry(options.stableRoot);
+    state = readToolFailureTelemetry(options.stableRoot, loadedAt);
   } catch (error) {
     if ((error as Error).message !== "tool failure telemetry not found") throw error;
-    state = initialState(now());
+    state = initialState(loadedAt);
   }
+  const currentBucket = (at: Date) => {
+    const hourStart = new Date(at);
+    hourStart.setUTCMinutes(0, 0, 0);
+    const key = hourStart.toISOString();
+    let bucket = state.hourBuckets.find(item => item.hourStart === key);
+    if (!bucket) {
+      bucket = { hourStart: key, ...emptyCounters() };
+      state.hourBuckets.push(bucket);
+      state.hourBuckets.sort((a, b) => a.hourStart.localeCompare(b.hourStart));
+      state.hourBuckets = state.hourBuckets.slice(-MAX_HOUR_BUCKETS);
+    }
+    return bucket;
+  };
   const persist = () => {
     state.updatedAt = now().toISOString();
     writePrivate(options.stableRoot, TOOL_FAILURE_TELEMETRY_FILE, `${JSON.stringify(state, null, 2)}\n`, uuid);
   };
-  const providerBucket = (provider: string) => state.byProvider[provider] ??= {
-    turnsObserved: 0, failedCalls: 0, recoveredCalls: 0, evidenceGaps: 0,
+  const providerBucket = (provider: string) => state.byProvider[provider] ??= emptyBreakdown();
+  const toolBucket = (tool: string) => state.byTool[tool] ??= emptyBreakdown();
+  const increment = (field: keyof Counters, at: Date) => {
+    state.totals[field]++;
+    currentBucket(at)[field]++;
+  };
+  const incrementBreakdown = (provider: string, tool: string, field: keyof Breakdown) => {
+    providerBucket(provider)[field]++;
+    toolBucket(tool)[field]++;
   };
   const addGap = (agentKey: string, turnKey: string, provider: string, reason: TelemetryGapReason,
     outcome: GapEntry["outcome"]) => {
     const gapKey = hash("gap", turnKey, reason);
     if (state.gaps.some(gap => gap.gapKey === gapKey)) return;
-    state.totals.evidenceGaps++;
-    providerBucket(provider).evidenceGaps++;
-    state.gaps.push({ gapKey, agentKey, turnKey, observedAt: now().toISOString(), provider, reason, outcome });
+    const at = now();
+    increment("evidenceGaps", at);
+    state.gaps.push({ gapKey, agentKey, turnKey, observedAt: at.toISOString(), provider, reason, outcome });
     state.gaps = state.gaps.slice(-MAX_GAPS);
   };
 
@@ -302,68 +425,80 @@ export function createToolFailureTelemetry(options: {
     state.active[agentKey] = { turnKey, provider: safeProvider(event.agent.provider), startedAt: now().toISOString() };
     persist();
   };
-
   const finishActive = (agentId: string) => {
     const agentKey = hash("agent", agentId);
     const active = state.active[agentKey];
     delete state.active[agentKey];
     return { agentKey, active };
   };
+  const recordSuccess = (item: ToolCallTimelineItem, agentKey: string, toolKey: string, at: Date) => {
+    const retryOf = retryReference(item);
+    const exact = retryOf === null ? null : [...state.recent].reverse().find(entry =>
+      entry.agentKey === agentKey && entry.retryKey === hash("retry-call", agentKey, retryOf) && !entry.exactRecovery);
+    if (exact) {
+      exact.exactRecovery = true;
+      increment("exactRecoveries", at);
+      incrementBreakdown(exact.provider, exact.tool, "exactRecoveries");
+      return;
+    }
+    const hint = [...state.recent].reverse().find(entry => entry.agentKey === agentKey && entry.toolKey === toolKey
+      && !entry.exactRecovery && !entry.laterSuccessHint
+      && at.getTime() - Date.parse(entry.observedAt) >= 0
+      && at.getTime() - Date.parse(entry.observedAt) <= LATER_SUCCESS_WINDOW_MS);
+    if (hint) {
+      hint.laterSuccessHint = true;
+      increment("laterSuccessHints", at);
+      incrementBreakdown(hint.provider, hint.tool, "laterSuccessHints");
+    }
+  };
   const recordTurnEnd = (event: TurnEndedWithTimeline) => {
     const { agentKey, active } = finishActive(event.agent.id);
     const turnKey = event.turnId === null ? active?.turnKey ?? hash("turn", event.agent.id, uuid())
       : hash("turn", event.agent.id, event.turnId);
-    if (state.processedTurns.includes(turnKey)) {
-      persist();
-      return;
-    }
+    if (state.processedTurns.includes(turnKey)) { persist(); return; }
     state.processedTurns.push(turnKey);
     state.processedTurns = state.processedTurns.slice(-MAX_PROCESSED);
-    state.totals.turnsObserved++;
+    const at = now();
+    increment("turnsObserved", at);
     const provider = safeProvider(event.agent.provider);
-    providerBucket(provider).turnsObserved++;
-    let failures = 0;
+    let incidents = 0;
     for (const item of event.timeline) {
-      if (item.type !== "tool_call") continue;
-      const tool = toolName(item);
+      if (item.type !== "tool_call" || item.status === "running") continue;
+      const callKey = hash("call", turnKey, item.callId);
+      if (state.processedCalls.includes(callKey)) continue;
+      state.processedCalls.push(callKey);
+      state.processedCalls = state.processedCalls.slice(-MAX_PROCESSED);
+      const tool = safeToolName(item);
+      const toolKey = toolIdentity(item);
+      increment("totalCalls", at);
+      incrementBreakdown(provider, tool, "totalCalls");
       const classification = classifyToolFailure(item);
-      if (classification !== null) {
-        const callKey = hash("call", turnKey, item.callId);
-        if (state.processedCalls.includes(callKey)) continue;
-        state.processedCalls.push(callKey);
-        state.processedCalls = state.processedCalls.slice(-MAX_PROCESSED);
-        failures++;
-        state.totals.failedCalls++;
-        providerBucket(provider).failedCalls++;
-        state.byCategory[classification.category] = (state.byCategory[classification.category] ?? 0) + 1;
-        const bucket = state.byTool[tool] ??= { failedCalls: 0, recoveredCalls: 0 };
-        bucket.failedCalls++;
-        state.recent.push({
-          callKey, agentKey, turnKey, observedAt: now().toISOString(), provider, tool,
-          category: classification.category, signature: classification.signature,
-          recovered: false, recovery: null, outcome: event.outcome.kind,
-        });
-        state.recent = state.recent.slice(-MAX_RECENT);
+      if (classification === null) {
+        if (item.status === "completed") recordSuccess(item, agentKey, toolKey, at);
         continue;
       }
-      if (item.status !== "completed") continue;
-      const pending = [...state.recent].reverse().find(entry =>
-        entry.agentKey === agentKey && entry.tool === tool && !entry.recovered);
-      if (pending) {
-        pending.recovered = true;
-        pending.recovery = "same-agent-tool-later-success";
-        state.totals.recoveredCalls++;
-        providerBucket(pending.provider).recoveredCalls++;
-        (state.byTool[tool] ??= { failedCalls: 0, recoveredCalls: 0 }).recoveredCalls++;
-      }
+      incidents++;
+      const counter = classification.outcomeClass === "infrastructure-failure" ? "infrastructureFailures"
+        : classification.outcomeClass === "tool-rejection" ? "toolRejections" : "commandNonzero";
+      increment(counter, at);
+      incrementBreakdown(provider, tool, counter);
+      if (!classification.classified) increment("unclassified", at);
+      state.byCategory[classification.category] = (state.byCategory[classification.category] ?? 0) + 1;
+      state.recent.push({
+        callKey, retryKey: hash("retry-call", agentKey, item.callId), agentKey, turnKey, toolKey,
+        observedAt: at.toISOString(), provider, tool, outcomeClass: classification.outcomeClass,
+        category: classification.category, code: classification.code, exactRecovery: false,
+        laterSuccessHint: false, outcome: event.outcome.kind,
+      });
+      state.recent = state.recent.slice(-MAX_RECENT);
     }
-    if (event.outcome.kind === "failed" && failures === 0) {
+    if (event.outcome.kind === "failed" && incidents === 0) {
       addGap(agentKey, turnKey, provider, "failed-turn-without-failed-tool", "failed");
     }
     persist();
   };
-
-  const recordHistoryGap = (event: Omit<TurnEndedWithTimeline, "timeline"> & { timeline?: AgentTimelineItem[] }, reason: TurnHistoryGapReason) => {
+  const recordHistoryGap = (event: Omit<TurnEndedWithTimeline, "timeline"> & { timeline?: AgentTimelineItem[] },
+    reason: TurnHistoryGapReason) => {
     const { agentKey, active } = finishActive(event.agent.id);
     const turnKey = event.turnId === null ? active?.turnKey ?? hash("turn", event.agent.id, uuid())
       : hash("turn", event.agent.id, event.turnId);
@@ -378,6 +513,5 @@ export function createToolFailureTelemetry(options: {
     delete state.active[agentKey];
     persist();
   };
-
   return { recordTurnStart, recordTurnEnd, recordHistoryGap, recordAgentClose };
 }

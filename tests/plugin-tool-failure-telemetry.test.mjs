@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import {
   createToolFailureTelemetry,
   readToolFailureTelemetry,
   readToolFailureTelemetryView,
+  safeToolName,
 } from '../plugin/server/tool-failure-telemetry.ts';
 
 const agent = (over = {}) => ({
@@ -21,6 +23,11 @@ const shell = (callId, status, over = {}) => ({
   detail: { type: 'shell', command: 'echo TOP_SECRET_TOKEN', cwd: '/Users/private/customer-repository', output: 'TOP_SECRET_TOKEN', exitCode: status === 'completed' ? 0 : null },
   ...over,
 });
+const mcp = (callId, output, over = {}) => ({
+  type: 'tool_call', callId, name: 'mcp__paseo__run', status: 'completed', error: null,
+  detail: { type: 'unknown', input: { secret: 'never-store' }, output }, ...over,
+});
+const digest = value => createHash('sha256').update(value).digest('hex');
 
 const fixture = t => {
   const root = mkdtempSync(join(tmpdir(), 'slp-tool-telemetry-'));
@@ -33,23 +40,28 @@ const fixture = t => {
   };
 };
 
-test('classifies provider-varying failures without retaining raw error text', () => {
+test('classifies infrastructure, tool rejection, and command non-zero outcomes separately', () => {
   const cases = [
-    [shell('a', 'failed', { error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' } }), 'process-spawn-enoent'],
-    [shell('b', 'failed', { error: { content: [{ type: 'text', text: 'Operation timed out after 10000ms' }] } }), 'timeout'],
-    [shell('c', 'failed', { error: { message: 'Permission denied by sandbox' } }), 'permission'],
-    [shell('d', 'failed', { error: { message: 'getaddrinfo ENOTFOUND registry.example' } }), 'network'],
-    [shell('e', 'failed', { detail: { type: 'shell', command: 'private', output: 'private', exitCode: 7 } }), 'nonzero-exit'],
-    [{ type: 'tool_call', callId: 'f', name: 'custom.tool', status: 'completed', error: null,
-      detail: { type: 'unknown', input: { secret: 'never-store' }, output: { isError: true, content: [{ type: 'text', text: 'private' }] } } }, 'unknown'],
+    [shell('a', 'failed', { error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' } }), 'infrastructure-failure', 'process-spawn-enoent', null],
+    [shell('b', 'failed', { error: { content: [{ type: 'text', text: 'Operation timed out after 10000ms' }] } }), 'infrastructure-failure', 'timeout', null],
+    [shell('c', 'failed', { error: { message: 'Permission denied by sandbox' } }), 'infrastructure-failure', 'permission', null],
+    [shell('d', 'failed', { error: { message: 'getaddrinfo ENOTFOUND registry.example' } }), 'infrastructure-failure', 'network', null],
+    [shell('e', 'completed', { detail: { type: 'shell', command: 'private', output: 'private', exitCode: 7 } }), 'command-nonzero', 'nonzero-exit', null],
+    [shell('e2', 'completed', { detail: { type: 'shell', command: 'private', output: 'expected timeout result', exitCode: 7 } }), 'command-nonzero', 'nonzero-exit', null],
+    [mcp('f', { isError: true, code: 'ROUTE_DRIFT', content: [{ type: 'text', text: 'private' }] }), 'tool-rejection', 'route-drift', 'ROUTE_DRIFT'],
+    [mcp('g', { isError: true, message: 'schema validation failed' }), 'tool-rejection', 'schema', null],
+    [mcp('h', { isError: true, code: 'REVISION_CONFLICT' }, { status: 'failed' }), 'tool-rejection', 'revision-conflict', 'REVISION_CONFLICT'],
   ];
-  for (const [item, category] of cases) assert.equal(classifyToolFailure(item)?.category, category);
+  for (const [item, outcomeClass, category, code] of cases) {
+    assert.deepEqual(classifyToolFailure(item), { outcomeClass, category, code, classified: category !== 'tool-rejection-other' });
+  }
+  assert.equal(safeToolName(mcp('j', {})), 'mcp');
+  assert.equal(safeToolName({ ...mcp('i', {}), name: 'paseo.run' }), 'mcp');
 });
 
-test('persists redacted aggregates, deduplicates replay, and marks a later same-tool success as recovered', t => {
+test('records totals and windows, deduplicates replay, and distinguishes exact retry from later-success hint', t => {
   const { root, telemetry } = fixture(t);
   const failed = shell('call-secret-1', 'failed', {
-    name: 'TOP_SECRET_TOKEN',
     error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' },
   });
   telemetry.recordTurnStart({ agent: agent(), turnId: 'turn-secret-1' });
@@ -58,13 +70,29 @@ test('persists redacted aggregates, deduplicates replay, and marks a later same-
   telemetry.recordTurnStart({ agent: agent(), turnId: 'turn-secret-2' });
   telemetry.recordTurnEnd(turn('turn-secret-2', [shell('call-secret-2', 'completed')]));
 
+  const rejected = mcp('call-secret-3', { isError: true, code: 'INVALID_RECORD' });
+  telemetry.recordTurnStart({ agent: agent(), turnId: 'turn-secret-3' });
+  telemetry.recordTurnEnd(turn('turn-secret-3', [rejected]));
+  telemetry.recordTurnStart({ agent: agent(), turnId: 'turn-secret-4' });
+  telemetry.recordTurnEnd(turn('turn-secret-4', [mcp('call-secret-4', {}, { metadata: { retryOfCallId: 'call-secret-3' } })]));
+
   const stored = readToolFailureTelemetry(root);
-  assert.deepEqual(stored.totals, { turnsObserved: 2, failedCalls: 1, recoveredCalls: 1, evidenceGaps: 0 });
-  assert.equal(stored.byCategory['process-spawn-enoent'], 1);
-  assert.deepEqual(stored.byTool.shell, { failedCalls: 1, recoveredCalls: 1 });
-  assert.equal(stored.recent.length, 1);
-  assert.equal(stored.recent[0].recovered, true);
-  assert.equal(stored.recent[0].recovery, 'same-agent-tool-later-success');
+  assert.deepEqual(stored.totals, {
+    turnsObserved: 4, totalCalls: 4, infrastructureFailures: 1, toolRejections: 1, commandNonzero: 0,
+    exactRecoveries: 1, laterSuccessHints: 1, evidenceGaps: 0, unclassified: 0,
+  });
+  assert.equal(stored.recent.find(row => row.category === 'process-spawn-enoent').laterSuccessHint, true);
+  assert.equal(stored.recent.find(row => row.category === 'process-spawn-enoent').exactRecovery, false);
+  assert.equal(stored.recent.find(row => row.category === 'invalid-record').exactRecovery, true);
+  assert.deepEqual(stored.byTool.shell, {
+    totalCalls: 2, infrastructureFailures: 1, toolRejections: 0, commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 1,
+  });
+  const view = readToolFailureTelemetryView(root, new Date(1_800_000_100_000));
+  assert.equal(view.windows.last24Hours.totalCalls, 4);
+  assert.equal(view.windows.last7Days.infrastructureFailures, 1);
+  const expired = readToolFailureTelemetryView(root, new Date(1_800_691_200_000));
+  assert.equal(expired.windows.last24Hours.totalCalls, 0);
+  assert.equal(expired.windows.last7Days.infrastructureFailures, 0);
 
   const bytes = readFileSync(join(root, TOOL_FAILURE_TELEMETRY_FILE), 'utf8');
   for (const secret of ['TOP_SECRET_TOKEN', '/Users/private', 'agent-secret-id', 'lead-secret-id', 'turn-secret', 'call-secret', 'Private customer']) {
@@ -79,7 +107,6 @@ test('records bounded evidence gaps for missing history, close-before-end, and o
   telemetry.recordTurnStart({ agent: agent(), turnId: 'closed-turn' });
   telemetry.recordAgentClose({ agent: agent() });
   telemetry.recordTurnStart({ agent: agent(), turnId: 'orphan-turn' });
-
   createToolFailureTelemetry({ stableRoot: root, now: () => new Date(1_800_000_100_000), uuid: () => 'restart' });
   const stored = readToolFailureTelemetry(root);
   assert.equal(stored.totals.evidenceGaps, 3);
@@ -100,17 +127,34 @@ test('distinct turns without host turn IDs remain distinct evidence gaps', t => 
   assert.equal(new Set(stored.gaps.map(gap => gap.turnKey)).size, 2);
 });
 
+test('migrates legacy counters into a separate summary instead of mixing meanings', t => {
+  const root = mkdtempSync(join(tmpdir(), 'slp-tool-telemetry-v1-'));
+  mkdirSync(join(root, 'state'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, TOOL_FAILURE_TELEMETRY_FILE), JSON.stringify({
+    schemaVersion: 1, updatedAt: '2026-11-25T15:16:21.546Z',
+    totals: { turnsObserved: 400, failedCalls: 324, recoveredCalls: 313, evidenceGaps: 79 },
+    byCategory: {}, byTool: {}, recent: [], gaps: [], processedTurns: [digest('turn')], processedCalls: [digest('call')], active: {},
+  }), { mode: 0o600 });
+  const migrated = readToolFailureTelemetry(root, new Date('2026-11-27T00:00:00.000Z'));
+  assert.equal(migrated.schemaVersion, 2);
+  assert.deepEqual(migrated.legacy, {
+    migratedAt: '2026-11-27T00:00:00.000Z', turnsObserved: 400, failedCalls: 324, recoveredCalls: 313, evidenceGaps: 79,
+  });
+  assert.equal(migrated.totals.totalCalls, 0);
+  assert.equal(migrated.totals.infrastructureFailures, 0);
+});
+
 test('corrupt telemetry fails closed instead of overwriting evidence', t => {
   const { root } = fixture(t);
   const file = join(root, TOOL_FAILURE_TELEMETRY_FILE);
   const before = '{not-json\n';
-  // The direct write is test setup; production writes are atomic and private.
   writeFileSync(file, before, { mode: 0o600 });
   assert.throws(() => createToolFailureTelemetry({ stableRoot: root }), /invalid tool failure telemetry/);
   assert.equal(readFileSync(file, 'utf8'), before);
   assert.deepEqual(readToolFailureTelemetryView(root), {
-    schemaVersion: 1, status: 'unavailable', updatedAt: null, totals: null,
-    byCategory: [], byTool: [], recent: [], gaps: [], omitted: { recent: 0, gaps: 0 }, reason: 'invalid-state',
+    schemaVersion: 2, status: 'unavailable', startedAt: null, updatedAt: null, totals: null, windows: null, legacy: null,
+    byCategory: [], byTool: [], byProvider: [], recent: [], gaps: [], omitted: { recent: 0, gaps: 0 }, reason: 'invalid-state',
   });
 });
 
@@ -120,13 +164,13 @@ test('projects a bounded UI view without internal correlation hashes or signatur
   telemetry.recordTurnEnd(turn('turn-secret-view', [shell('call-secret-view', 'failed', {
     error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' },
   })]));
-  const view = readToolFailureTelemetryView(root);
+  const view = readToolFailureTelemetryView(root, new Date(1_800_000_100_000));
   assert.equal(view.status, 'available');
-  assert.deepEqual(view.totals, { turnsObserved: 1, failedCalls: 1, recoveredCalls: 0, evidenceGaps: 0 });
+  assert.equal(view.totals.infrastructureFailures, 1);
   assert.deepEqual(view.byCategory, [{ category: 'process-spawn-enoent', count: 1 }]);
   assert.equal(view.recent[0].tool, 'shell');
   const bytes = JSON.stringify(view);
-  for (const secret of ['callKey', 'agentKey', 'turnKey', 'signature', 'turn-secret-view', 'call-secret-view']) {
+  for (const secret of ['callKey', 'agentKey', 'turnKey', 'retryKey', 'signature', 'turn-secret-view', 'call-secret-view']) {
     assert.doesNotMatch(bytes, new RegExp(secret));
   }
 });

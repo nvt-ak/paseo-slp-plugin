@@ -49,6 +49,19 @@ gap. Use evidence, never a guessed recipient or parent.
 
 Use notifications first and inspect material evidence; avoid repeated status
 polls. Events and heartbeat wakes give attention, not authority or proof.
+Handle tool-call errors by class, and never repeat an unchanged failed request
+without new evidence. For schema or validation rejection, refresh the exposed
+schema and correct the request once. For permission rejection, obtain the
+required authority or stop. For ENOENT, verify the working directory and binary
+before retrying. For network or timeout failure, retry only an idempotent read
+within the repository's bounded backoff policy. For `ROUTE_DRIFT`,
+`INVALID_RECORD` or `REVISION_CONFLICT`, reread the current route, record or
+revision and form a corrected request. For `EXECUTION_UNKNOWN`, or any uncertain
+non-idempotent mutation, inspect durable state before deciding whether another
+call is safe. Treat an expected non-zero shell result explicitly; do not hide
+unexpected failures with a blanket `|| true`. Record the corrected request or
+state evidence that justifies a retry. Numerical retry limits remain repository
+tactics rather than role-policy defaults.
 When only armed events remain and no local action is useful, end the turn
 with text. Report missing host capabilities before proposing fallbacks;
 BLOCK dependent work when a missing capability prevents its outcome or proof.

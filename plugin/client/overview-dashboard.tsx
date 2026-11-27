@@ -80,12 +80,13 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
 }) {
   const toolView = telemetry.data;
   const totals = toolView?.status === "available" ? toolView.totals : null;
+  const last24Hours = toolView?.status === "available" ? toolView.windows?.last24Hours : null;
   const deskGapCount = status?.deskTransport
     ? status.deskTransport.gaps.length + status.deskTransport.omitted : 0;
   const binding = bindingLabel(status);
   const bindingNeedsAttention = status !== null && binding !== "Current";
-  const coverageGaps = totals?.evidenceGaps ?? null;
-  const failedCalls = totals?.failedCalls ?? null;
+  const coverageGaps = last24Hours?.evidenceGaps ?? null;
+  const infrastructureFailures = last24Hours?.infrastructureFailures ?? null;
   const telemetryUnavailable = telemetry.error !== null || toolView?.status === "unavailable";
   const telemetryMissing = toolView?.status === "not-recorded";
   const telemetryPending = !telemetry.loaded && !telemetry.error && !toolView;
@@ -125,9 +126,9 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
     detail: `${coverageGaps} completed turn${coverageGaps === 1 ? "" : "s"} could not be assigned an exact history boundary.`,
     tone: "warning",
   });
-  if ((failedCalls ?? 0) > 0) attention.push({
-    id: "tool-failures", title: "Tool failures were observed",
-    detail: `${failedCalls} failed call${failedCalls === 1 ? "" : "s"}; ${totals?.recoveredCalls ?? 0} later same-tool recoveries recorded.`,
+  if ((infrastructureFailures ?? 0) > 0) attention.push({
+    id: "tool-failures", title: "Tool infrastructure failures were observed",
+    detail: `${infrastructureFailures} infrastructure failure${infrastructureFailures === 1 ? "" : "s"} in the last 24 hours; ${totals?.exactRecoveries ?? 0} exact retry recoveries recorded in v2 evidence.`,
     tone: "warning",
   });
 
@@ -136,7 +137,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
   const title = !status ? "Awaiting inspection."
     : runtimeCritical ? "Runtime needs attention."
       : status.state === "INACTIVE" ? "SLP is not active."
-        : status.state === "ACTIVE" && (failedCalls ?? 0) > 0 ? "Running. Failures observed."
+        : status.state === "ACTIVE" && (infrastructureFailures ?? 0) > 0 ? "Running. Infrastructure failures observed."
           : status.state === "ACTIVE" && telemetryPending ? "Running. Evidence pending."
             : status.state === "ACTIVE" && evidenceIncomplete ? "Running. Evidence incomplete."
             : status.state === "ACTIVE" && bindingNeedsAttention ? "Running. Binding needs attention."
@@ -144,7 +145,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
                 : `${status.state.toLowerCase().replaceAll("_", " ")}.`;
   const explanation = !status ? "Inspect this daemon home to establish current runtime and binding state."
     : runtimeCritical ? "Resolve runtime conflicts before treating the environment as ready."
-      : (failedCalls ?? 0) > 0 ? "Runtime is available; investigate the observed tool failures and recovery hints below."
+      : (infrastructureFailures ?? 0) > 0 ? "Runtime is available; investigate the observed infrastructure failures and exact retry evidence below."
         : telemetryPending ? "Runtime state is available while bounded tool reliability evidence is still loading."
           : evidenceIncomplete ? "Runtime state is available, but tool-history coverage cannot support a complete reliability claim."
           : bindingNeedsAttention ? "Runtime is available, but its active binding is not current."
@@ -172,9 +173,9 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
       <Metric colors={colors} label="Runtime" value={status?.state ?? "Unknown"} tone={runtimeTone(status?.state ?? null)} />
       <Metric colors={colors} label="Binding" value={binding}
         tone={binding === "Current" ? "good" : bindingNeedsAttention ? "warning" : "neutral"} />
-      <Metric colors={colors} label="Failed calls" value={failedCalls === null ? "—" : String(failedCalls)}
-        tone={(failedCalls ?? 0) > 0 ? "bad" : failedCalls === 0 ? "good" : "neutral"} />
-      <Metric colors={colors} label="Coverage gaps" value={coverageGaps === null ? "—" : String(coverageGaps)}
+      <Metric colors={colors} label="Infra failures · 24h" value={infrastructureFailures === null ? "—" : String(infrastructureFailures)}
+        tone={(infrastructureFailures ?? 0) > 0 ? "bad" : infrastructureFailures === 0 ? "good" : "neutral"} />
+      <Metric colors={colors} label="Coverage gaps · 24h" value={coverageGaps === null ? "—" : String(coverageGaps)}
         tone={(coverageGaps ?? 0) > 0 ? "warning" : coverageGaps === 0 ? "good" : "neutral"} />
     </View>
 
@@ -194,7 +195,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
           </View>
           {item.action ? <Button colors={colors} label={item.action.label} onPress={() => onOpenSection(item.action!.section)} /> : null}
         </View>)}
-        {(telemetryUnavailable || telemetryMissing || (coverageGaps ?? 0) > 0 || (failedCalls ?? 0) > 0)
+        {(telemetryUnavailable || telemetryMissing || (coverageGaps ?? 0) > 0 || (infrastructureFailures ?? 0) > 0)
           ? <Button colors={colors} label="Refresh tool evidence" onPress={() => { void telemetry.refresh(); }} /> : null}
       </View>
 

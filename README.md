@@ -239,8 +239,8 @@ External trackers and project-specific automation belong to your workspace/harne
 uses its own desk and does not add a tracker card, tracker RPC or tracker session instructions.
 
 For managed `slp-*` agents, the plugin also keeps a bounded, redacted
-[local tool-failure aggregate](docs/operations.md#local-tool-failure-telemetry).
-It records failure categories and observation gaps outside the repository; it never stores raw
+[local tool reliability aggregate](docs/operations.md#local-tool-failure-telemetry).
+It separates infrastructure failures, tool rejections, command non-zero exits and observation gaps outside the repository; it never stores raw
 commands, tool inputs/outputs, paths, error text, titles or host identifiers.
 The SLP screen exposes the bounded aggregate in Overview → Tool reliability, with an explicit
 Refresh action and distinct not-recorded, invalid-state and read-error states.

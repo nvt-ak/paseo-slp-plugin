@@ -1,8 +1,5 @@
 import { StyleSheet, Text, View } from "react-native";
-import type {
-  GetToolFailureTelemetryRequest,
-  GetToolFailureTelemetryResult,
-} from "../../shared/tool-failure-telemetry.ts";
+import type { GetToolFailureTelemetryRequest, GetToolFailureTelemetryResult } from "../../shared/tool-failure-telemetry.ts";
 import type { TargetValue } from "../../shared/contracts.ts";
 import { useTargetSnapshot } from "../target-async.ts";
 import type { Colors } from "../ui-kit.tsx";
@@ -17,9 +14,7 @@ export function useToolFailureTelemetry({ target, targetKey, callGet }: {
   const snapshot = useTargetSnapshot(target, targetKey,
     target => callGet({ schemaVersion: 1, target }), "tool-failure-telemetry");
   return {
-    data: snapshot.data,
-    error: snapshot.error,
-    loaded: snapshot.loaded,
+    data: snapshot.data, error: snapshot.error, loaded: snapshot.loaded,
     refresh: () => target ? snapshot.reload(target) : Promise.resolve(null),
   };
 }
@@ -40,20 +35,21 @@ const gapLabel = (reason: string) => ({
   "turn-started-before-prior-end": "A new turn started before the prior turn ended",
   "failed-turn-without-failed-tool": "Failed turn contained no attributable failed tool",
 }[reason] ?? label(reason));
+const rate = (failures: number, calls: number) => calls === 0 ? "0.0%" : `${(failures * 100 / calls).toFixed(1)}%`;
+const outcomeTone = (outcome: string) => outcome === "infrastructure-failure" ? "bad" as const
+  : outcome === "tool-rejection" ? "draft" as const : "neutral" as const;
 
-export function ToolFailureTelemetryCard({ colors, telemetry }: {
-  colors: Colors;
-  telemetry: ToolFailureTelemetryCardState;
-}) {
+export function ToolFailureTelemetryCard({ colors, telemetry }: { colors: Colors; telemetry: ToolFailureTelemetryCardState }) {
   const view = telemetry.data;
-  const status = !view ? null : view.status === "available" && view.totals
-    ? view.totals.evidenceGaps > 0 ? { label: "Coverage incomplete", tone: "draft" as const }
-      : view.totals.failedCalls > 0 ? { label: "Failures observed", tone: "bad" as const }
-        : { label: "No observed issues", tone: "good" as const }
+  const day = view?.status === "available" ? view.windows?.last24Hours : null;
+  const status = !view ? null : view.status === "available" && view.totals && day
+    ? day.evidenceGaps > 0 || day.unclassified > 0 ? { label: "Evidence incomplete", tone: "draft" as const }
+      : day.infrastructureFailures > 0 ? { label: "Infrastructure failures", tone: "bad" as const }
+        : { label: "No observed infrastructure issue", tone: "good" as const }
     : view.status === "not-recorded" ? { label: "Not recorded", tone: "neutral" as const }
       : { label: "Unavailable", tone: "bad" as const };
   return <Card colors={colors} title="Tool reliability evidence"
-    subtitle="A bounded, redacted view of SLP-agent tool outcomes. Coverage gaps mean evidence could not be verified; they are not tool failures."
+    subtitle="A bounded, redacted view of tool outcomes. Infrastructure failures, tool rejections, and command non-zero exits are reported separately; coverage gaps are not failures."
     trailing={<View style={detail.headerActions}>
       {status ? <Badge colors={colors} label={status.label} tone={status.tone} /> : null}
       <Button colors={colors} label="Refresh evidence" disabled={!telemetry.loaded && !telemetry.error}
@@ -64,57 +60,60 @@ export function ToolFailureTelemetryCard({ colors, telemetry }: {
       <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>The daemon could not return the bounded telemetry view.</Text>
     </View> : null}
     {!telemetry.error && !view ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Loading tool reliability…</Text> : null}
-    {!telemetry.error && view?.status === "not-recorded" ? <View style={{ gap: 8 }}>
-      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No SLP-managed agent turn has produced trustworthy telemetry for this daemon home.</Text>
-    </View> : null}
+    {!telemetry.error && view?.status === "not-recorded" ?
+      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>No SLP-managed agent turn has produced trustworthy telemetry for this daemon home.</Text> : null}
     {!telemetry.error && view?.status === "unavailable" ? <View style={{ gap: 8 }}>
       <Badge colors={colors} label="Telemetry state unavailable" tone="bad" />
       <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>The local state failed validation and was not exposed.</Text>
     </View> : null}
-    {!telemetry.error && view?.status === "available" && view.totals ? <>
+    {!telemetry.error && view?.status === "available" && view.totals && view.windows ? <>
       <View style={[detail.readout, { borderColor: colors.border }]}>
-        <View style={detail.readoutItem}>
-          <Text style={[detail.readoutValue, { color: colors.foreground }]}>{view.totals.turnsObserved}</Text>
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Turns observed</Text>
-        </View>
-        <View style={detail.readoutItem}>
-          <Text style={[detail.readoutValue, { color: view.totals.failedCalls > 0 ? colors.statusDanger : colors.foreground }]}>
-            {view.totals.failedCalls} / {view.totals.recoveredCalls}
-          </Text>
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Failed / recovered</Text>
-        </View>
-        <View style={detail.readoutItem}>
-          <Text style={[detail.readoutValue, { color: view.totals.evidenceGaps > 0 ? colors.statusWarning : colors.foreground }]}>{view.totals.evidenceGaps}</Text>
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Coverage gaps</Text>
-        </View>
+        <Readout colors={colors} value={String(view.windows.last24Hours.totalCalls)} label="Calls · last 24h" />
+        <Readout colors={colors} danger={view.windows.last24Hours.infrastructureFailures > 0}
+          value={`${view.windows.last24Hours.infrastructureFailures} · ${rate(view.windows.last24Hours.infrastructureFailures, view.windows.last24Hours.totalCalls)}`}
+          label="Infrastructure failures" />
+        <Readout colors={colors} warning value={String(view.windows.last24Hours.toolRejections)} label="Tool rejections" />
+        <Readout colors={colors} value={String(view.windows.last24Hours.commandNonzero)} label="Command non-zero" />
       </View>
+      <KV colors={colors} label="Last 7 days"
+        value={`${view.windows.last7Days.totalCalls} calls · ${view.windows.last7Days.infrastructureFailures} infrastructure failures · ${view.windows.last7Days.evidenceGaps} gaps`} />
+      <KV colors={colors} label="Recovery evidence"
+        value={`${view.totals.exactRecoveries} exact retries recovered · ${view.totals.laterSuccessHints} later-success hints`} />
       <KV colors={colors} label="Updated" value={formatTimestamp(view.updatedAt)}
         valueAccessibilityLabel={view.updatedAt ? timestampAccessibilityLabel("Updated", view.updatedAt) : undefined} />
+      {view.legacy ? <View style={[detail.notice, { borderColor: colors.statusWarning }]}>
+        <Text style={[detail.gapTitle, { color: colors.foreground }]}>Legacy evidence kept separate</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>The earlier counter mixed failure meanings and inferred recovery from later same-tool success, so it is excluded from v2 reliability rates.</Text>
+        <KV colors={colors} label="Legacy failed / inferred recovered" value={`${view.legacy.failedCalls} / ${view.legacy.recoveredCalls}`} />
+      </View> : null}
       {view.byCategory.length > 0 ? <View style={{ gap: 6 }}>
-        <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Failure categories</Text>
+        <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Outcome categories</Text>
         <View style={styles.chipRow}>{view.byCategory.map(row =>
-          <Badge key={row.category} colors={colors} label={`${label(row.category)} · ${row.count}`} tone="bad" />)}</View>
+          <Badge key={row.category} colors={colors} label={`${label(row.category)} · ${row.count}`} tone="neutral" />)}</View>
       </View> : null}
       {view.byTool.length > 0 ? <View style={{ gap: 6 }}>
         <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Tools</Text>
         {view.byTool.map(row => <KV key={row.tool} colors={colors} label={row.tool}
-          value={`${row.failedCalls} failed · ${row.recoveredCalls} recovered`} />)}
+          value={`${row.totalCalls} calls · ${row.infrastructureFailures} infra · ${row.toolRejections} rejected · ${row.commandNonzero} non-zero`} />)}
       </View> : null}
       {view.recent.length > 0 ? <View style={{ gap: 8 }}>
-        <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Recent failures</Text>
-        {view.recent.map((row, index) => <View key={`${row.observedAt}:${index}`}
-          style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
-          <Badge colors={colors} label={row.recovered ? "Recovered" : label(row.category)} tone={row.recovered ? "good" : "bad"} />
+        <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Recent non-success outcomes</Text>
+        {view.recent.map((row, index) => <View key={`${row.observedAt}:${index}`} style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
+          <View style={styles.chipRow}>
+            <Badge colors={colors} label={label(row.outcomeClass)} tone={outcomeTone(row.outcomeClass)} />
+            {row.exactRecovery ? <Badge colors={colors} label="Exact retry recovered" tone="good" /> : null}
+            {!row.exactRecovery && row.laterSuccessHint ? <Badge colors={colors} label="Later success hint" tone="managed" /> : null}
+          </View>
+          <KV colors={colors} label="Category / code" value={`${label(row.category)}${row.code ? ` / ${row.code}` : ""}`} />
           <KV colors={colors} label="Provider / tool" value={`${row.provider} / ${row.tool}`} />
           <KV colors={colors} label="Observed" value={formatTimestamp(row.observedAt)}
             valueAccessibilityLabel={timestampAccessibilityLabel("Observed", row.observedAt)} />
         </View>)}
-        {view.omitted.recent > 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>+{view.omitted.recent} older failures omitted.</Text> : null}
+        {view.omitted.recent > 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>+{view.omitted.recent} older outcomes omitted.</Text> : null}
       </View> : null}
       {view.gaps.length > 0 ? <View style={{ gap: 8 }}>
         <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Coverage gaps</Text>
-        {view.gaps.map((row, index) => <View key={`${row.observedAt}:${index}`}
-          style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
+        {view.gaps.map((row, index) => <View key={`${row.observedAt}:${index}`} style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
           <Text style={[detail.gapTitle, { color: colors.foreground }]}>{gapLabel(row.reason)}</Text>
           <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Coverage reason: {label(row.reason)}</Text>
           <KV colors={colors} label="Provider / outcome" value={`${row.provider} / ${row.outcome}`} />
@@ -123,11 +122,20 @@ export function ToolFailureTelemetryCard({ colors, telemetry }: {
         </View>)}
         {view.omitted.gaps > 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>+{view.omitted.gaps} older gaps omitted.</Text> : null}
       </View> : null}
-      {view.totals.failedCalls === 0 && view.totals.evidenceGaps === 0
-        ? <Text style={[styles.mutedSmall, { color: colors.statusSuccess }]}>No tool failures or evidence gaps have been recorded.</Text>
-        : null}
+      {view.totals.infrastructureFailures === 0 && view.totals.evidenceGaps === 0 && view.totals.unclassified === 0
+        ? <Text style={[styles.mutedSmall, { color: colors.statusSuccess }]}>No infrastructure failures or evidence gaps have been recorded in v2 evidence.</Text> : null}
     </> : null}
   </Card>;
+}
+
+function Readout({ colors, value, label: text, danger, warning }: {
+  colors: Colors; value: string; label: string; danger?: boolean; warning?: boolean;
+}) {
+  const color = danger ? colors.statusDanger : warning ? colors.statusWarning : colors.foreground;
+  return <View style={detail.readoutItem}>
+    <Text style={[detail.readoutValue, { color }]}>{value}</Text>
+    <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{text}</Text>
+  </View>;
 }
 
 const detail = StyleSheet.create({
@@ -137,5 +145,6 @@ const detail = StyleSheet.create({
   readoutValue: { fontSize: 23, lineHeight: 28, fontWeight: "700" },
   sectionLabel: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
   evidenceRow: { borderTopWidth: 1, paddingTop: 11, gap: 5 },
+  notice: { borderLeftWidth: 3, paddingLeft: 12, gap: 6 },
   gapTitle: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
 });

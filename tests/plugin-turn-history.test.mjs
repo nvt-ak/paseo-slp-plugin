@@ -59,17 +59,31 @@ test('missing turn IDs or history capability never fall back to latest messages'
   assert.equal(await readTurnHistory(event(), { agents: { ref: () => ({}) } }), null);
 });
 
-test('rejection, bounded timeout and abort leave history unverified without retries', async () => {
-  assert.equal(await readTurnHistory(event(), api(() => { throw Error('offline'); })), null);
+test('rejection, bounded timeout and abort leave history unverified after bounded retries', async () => {
+  const rejectedCalls = [];
+  assert.equal(await readTurnHistory(event(), api(() => { throw Error('offline'); }, rejectedCalls),
+    new AbortController().signal, 10, [0, 0]), null);
+  assert.equal(rejectedCalls.length, 3);
   const calls = [];
-  assert.equal(await readTurnHistory(event(), api(() => new Promise(() => {}), calls), new AbortController().signal, 10), null);
-  assert.equal(calls.length, 1);
+  assert.equal(await readTurnHistory(event(), api(() => new Promise(() => {}), calls),
+    new AbortController().signal, 10, [0, 0]), null);
+  assert.equal(calls.length, 3);
   const controller = new AbortController();
   const pending = readTurnHistory(event(), api(() => new Promise(() => {})), controller.signal);
   controller.abort();
   assert.equal(await pending, null);
   assert.equal(await readTurnHistory(event(), api(page(), calls), controller.signal), null);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 3);
+});
+
+test('eventual history consistency is recovered within the bounded read budget', async () => {
+  const calls = [];
+  const responses = [page({ entries: [row('newer', 'foreign')] }), page()];
+  const observed = await readTurnHistoryObservation(event(), api(() => responses.shift(), calls),
+    new AbortController().signal, 50, [0, 0]);
+  assert.equal(observed.state, 'observed');
+  assert.deepEqual(observed.event.timeline.map(item => item.text), ['brief']);
+  assert.equal(calls.length, 2);
 });
 
 test('detailed history observations preserve a safe evidence-gap reason', async () => {
