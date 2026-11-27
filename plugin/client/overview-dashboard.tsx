@@ -87,6 +87,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
   const bindingNeedsAttention = status !== null && binding !== "Current";
   const coverageGaps = last24Hours?.evidenceGaps ?? null;
   const infrastructureFailures = last24Hours?.infrastructureFailures ?? null;
+  const repeatedUnchanged = last24Hours?.repeatedUnchanged ?? null;
   const telemetryUnavailable = telemetry.error !== null || toolView?.status === "unavailable";
   const telemetryMissing = toolView?.status === "not-recorded";
   const telemetryPending = !telemetry.loaded && !telemetry.error && !toolView;
@@ -131,6 +132,11 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
     detail: `${infrastructureFailures} infrastructure failure${infrastructureFailures === 1 ? "" : "s"} in the last 24 hours; ${totals?.exactRecoveries ?? 0} exact retry recoveries recorded in v2 evidence.`,
     tone: "warning",
   });
+  if ((repeatedUnchanged ?? 0) > 0) attention.push({
+    id: "unchanged-retries", title: "Failed requests were repeated unchanged",
+    detail: `${repeatedUnchanged} unchanged failed request${repeatedUnchanged === 1 ? " was" : "s were"} repeated in the last 24 hours. Review the deterministic remediation before another attempt.`,
+    tone: "warning",
+  });
 
   const runtimeCritical = status?.state === "RECOVERY_REQUIRED" || conflicts.length > 0;
   const evidenceIncomplete = telemetryPending || telemetryUnavailable || telemetryMissing || (coverageGaps ?? 0) > 0;
@@ -138,6 +144,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
     : runtimeCritical ? "Runtime needs attention."
       : status.state === "INACTIVE" ? "SLP is not active."
         : status.state === "ACTIVE" && (infrastructureFailures ?? 0) > 0 ? "Running. Infrastructure failures observed."
+          : status.state === "ACTIVE" && (repeatedUnchanged ?? 0) > 0 ? "Running. Repeated requests need attention."
           : status.state === "ACTIVE" && telemetryPending ? "Running. Evidence pending."
             : status.state === "ACTIVE" && evidenceIncomplete ? "Running. Evidence incomplete."
             : status.state === "ACTIVE" && bindingNeedsAttention ? "Running. Binding needs attention."
@@ -146,6 +153,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
   const explanation = !status ? "Inspect this daemon home to establish current runtime and binding state."
     : runtimeCritical ? "Resolve runtime conflicts before treating the environment as ready."
       : (infrastructureFailures ?? 0) > 0 ? "Runtime is available; investigate the observed infrastructure failures and exact retry evidence below."
+        : (repeatedUnchanged ?? 0) > 0 ? "Runtime is available; repeated unchanged requests need a corrected request or fresh state evidence."
         : telemetryPending ? "Runtime state is available while bounded tool reliability evidence is still loading."
           : evidenceIncomplete ? "Runtime state is available, but tool-history coverage cannot support a complete reliability claim."
           : bindingNeedsAttention ? "Runtime is available, but its active binding is not current."
@@ -195,7 +203,8 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
           </View>
           {item.action ? <Button colors={colors} label={item.action.label} onPress={() => onOpenSection(item.action!.section)} /> : null}
         </View>)}
-        {(telemetryUnavailable || telemetryMissing || (coverageGaps ?? 0) > 0 || (infrastructureFailures ?? 0) > 0)
+        {(telemetryUnavailable || telemetryMissing || (coverageGaps ?? 0) > 0
+          || (infrastructureFailures ?? 0) > 0 || (repeatedUnchanged ?? 0) > 0)
           ? <Button colors={colors} label="Refresh tool evidence" onPress={() => { void telemetry.refresh(); }} /> : null}
       </View>
 

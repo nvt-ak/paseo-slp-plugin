@@ -243,7 +243,7 @@ For managed `slp-*` agents, the plugin also keeps a bounded, redacted
 It separates infrastructure failures, tool rejections, command non-zero exits and observation gaps outside the repository; it never stores raw
 commands, tool inputs/outputs, paths, error text, titles or host identifiers.
 The SLP screen exposes the bounded aggregate in Overview → Tool reliability, with an explicit
-Refresh action and distinct not-recorded, invalid-state and read-error states.
+Refresh action, recurring unchanged-request guidance and distinct not-recorded, invalid-state and read-error states.
 
 ## Optional capabilities
 

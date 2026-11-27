@@ -38,6 +38,21 @@ const gapLabel = (reason: string) => ({
 const rate = (failures: number, calls: number) => calls === 0 ? "0.0%" : `${(failures * 100 / calls).toFixed(1)}%`;
 const outcomeTone = (outcome: string) => outcome === "infrastructure-failure" ? "bad" as const
   : outcome === "tool-rejection" ? "draft" as const : "neutral" as const;
+const remediationLabel = (code: string) => ({
+  "verify-path-or-binary": "Verify the working directory, target path and binary before retrying.",
+  "bounded-idempotent-retry": "Retry only an idempotent read within the bounded backoff policy.",
+  "obtain-permission": "Obtain the required authority or permission before another call.",
+  "inspect-network": "Verify DNS, endpoint and connectivity before retrying.",
+  "inspect-infrastructure": "Inspect the host error and prerequisites before forming a new request.",
+  "refresh-schema": "Refresh the exposed schema and correct the request once.",
+  "refresh-route": "Reread the current route and form a corrected request.",
+  "refresh-record": "Reread the current record and correct the rejected fields.",
+  "restore-capability": "Restore or explicitly report the missing capability; do not substitute silently.",
+  "refresh-revision": "Reread the current revision and retry only with a fresh guard.",
+  "inspect-durable-state": "Inspect durable state before deciding whether another mutation is safe.",
+  "inspect-tool-rejection": "Inspect the structured rejection and change the request before retrying.",
+  "handle-exit-explicitly": "Handle the expected exit code explicitly; investigate unexpected non-zero exits.",
+}[code] ?? "Inspect the evidence and change the request before retrying.");
 
 export function ToolFailureTelemetryCard({ colors, telemetry }: { colors: Colors; telemetry: ToolFailureTelemetryCardState }) {
   const view = telemetry.data;
@@ -79,6 +94,8 @@ export function ToolFailureTelemetryCard({ colors, telemetry }: { colors: Colors
         value={`${view.windows.last7Days.totalCalls} calls · ${view.windows.last7Days.infrastructureFailures} infrastructure failures · ${view.windows.last7Days.evidenceGaps} gaps`} />
       <KV colors={colors} label="Recovery evidence"
         value={`${view.totals.exactRecoveries} exact retries recovered · ${view.totals.laterSuccessHints} later-success hints`} />
+      <KV colors={colors} label="Retry hygiene"
+        value={`${view.windows.last24Hours.repeatedUnchanged} unchanged failed request${view.windows.last24Hours.repeatedUnchanged === 1 ? "" : "s"} repeated · last 24h`} />
       <KV colors={colors} label="Updated" value={formatTimestamp(view.updatedAt)}
         valueAccessibilityLabel={view.updatedAt ? timestampAccessibilityLabel("Updated", view.updatedAt) : undefined} />
       {view.legacy ? <View style={[detail.notice, { borderColor: colors.statusWarning }]}>
@@ -96,6 +113,16 @@ export function ToolFailureTelemetryCard({ colors, telemetry }: { colors: Colors
         {view.byTool.map(row => <KV key={row.tool} colors={colors} label={row.tool}
           value={`${row.totalCalls} calls · ${row.infrastructureFailures} infra · ${row.toolRejections} rejected · ${row.commandNonzero} non-zero`} />)}
       </View> : null}
+      {view.recurringPatterns.length > 0 ? <View style={{ gap: 8 }}>
+        <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Recurring unchanged requests</Text>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>These requests failed again without a detectable request change. Guidance is deterministic; policy is never rewritten automatically.</Text>
+        {view.recurringPatterns.map(row => <View key={`${row.tool}:${row.category}`}
+          style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
+          <KV colors={colors} label={`${row.tool} / ${label(row.category)}`}
+            value={`${row.count} unchanged repeat${row.count === 1 ? "" : "s"}`} />
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{remediationLabel(row.remediation)}</Text>
+        </View>)}
+      </View> : null}
       {view.recent.length > 0 ? <View style={{ gap: 8 }}>
         <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Recent non-success outcomes</Text>
         {view.recent.map((row, index) => <View key={`${row.observedAt}:${index}`} style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
@@ -103,9 +130,11 @@ export function ToolFailureTelemetryCard({ colors, telemetry }: { colors: Colors
             <Badge colors={colors} label={label(row.outcomeClass)} tone={outcomeTone(row.outcomeClass)} />
             {row.exactRecovery ? <Badge colors={colors} label="Exact retry recovered" tone="good" /> : null}
             {!row.exactRecovery && row.laterSuccessHint ? <Badge colors={colors} label="Later success hint" tone="managed" /> : null}
+            {row.repeatedUnchanged ? <Badge colors={colors} label="Unchanged request repeated" tone="bad" /> : null}
           </View>
           <KV colors={colors} label="Category / code" value={`${label(row.category)}${row.code ? ` / ${row.code}` : ""}`} />
           <KV colors={colors} label="Provider / tool" value={`${row.provider} / ${row.tool}`} />
+          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{remediationLabel(row.remediation)}</Text>
           <KV colors={colors} label="Observed" value={formatTimestamp(row.observedAt)}
             valueAccessibilityLabel={timestampAccessibilityLabel("Observed", row.observedAt)} />
         </View>)}
@@ -145,6 +174,6 @@ const detail = StyleSheet.create({
   readoutValue: { fontSize: 23, lineHeight: 28, fontWeight: "700" },
   sectionLabel: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
   evidenceRow: { borderTopWidth: 1, paddingTop: 11, gap: 5 },
-  notice: { borderLeftWidth: 3, paddingLeft: 12, gap: 6 },
+  notice: { borderWidth: 1, padding: 12, gap: 6 },
   gapTitle: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
 });

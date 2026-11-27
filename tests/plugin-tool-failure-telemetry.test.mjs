@@ -10,6 +10,7 @@ import {
   createToolFailureTelemetry,
   readToolFailureTelemetry,
   readToolFailureTelemetryView,
+  requestFingerprint,
   safeToolName,
 } from '../plugin/server/tool-failure-telemetry.ts';
 
@@ -57,6 +58,9 @@ test('classifies infrastructure, tool rejection, and command non-zero outcomes s
   }
   assert.equal(safeToolName(mcp('j', {})), 'mcp');
   assert.equal(safeToolName({ ...mcp('i', {}), name: 'paseo.run' }), 'mcp');
+  assert.equal(requestFingerprint(mcp('k', {}, { detail: { type: 'unknown', input: { a: 1, b: 2 }, output: {} } })),
+    requestFingerprint(mcp('l', {}, { detail: { type: 'unknown', input: { b: 2, a: 1 }, output: { changed: true } } })),
+    'request equality ignores object key order and output');
 });
 
 test('records totals and windows, deduplicates replay, and distinguishes exact retry from later-success hint', t => {
@@ -79,13 +83,14 @@ test('records totals and windows, deduplicates replay, and distinguishes exact r
   const stored = readToolFailureTelemetry(root);
   assert.deepEqual(stored.totals, {
     turnsObserved: 4, totalCalls: 4, infrastructureFailures: 1, toolRejections: 1, commandNonzero: 0,
-    exactRecoveries: 1, laterSuccessHints: 1, evidenceGaps: 0, unclassified: 0,
+    exactRecoveries: 1, laterSuccessHints: 1, repeatedUnchanged: 0, evidenceGaps: 0, unclassified: 0,
   });
   assert.equal(stored.recent.find(row => row.category === 'process-spawn-enoent').laterSuccessHint, true);
   assert.equal(stored.recent.find(row => row.category === 'process-spawn-enoent').exactRecovery, false);
   assert.equal(stored.recent.find(row => row.category === 'invalid-record').exactRecovery, true);
   assert.deepEqual(stored.byTool.shell, {
-    totalCalls: 2, infrastructureFailures: 1, toolRejections: 0, commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 1,
+    totalCalls: 2, infrastructureFailures: 1, toolRejections: 0, commandNonzero: 0,
+    exactRecoveries: 0, laterSuccessHints: 1, repeatedUnchanged: 0,
   });
   const view = readToolFailureTelemetryView(root, new Date(1_800_000_100_000));
   assert.equal(view.windows.last24Hours.totalCalls, 4);
@@ -99,6 +104,29 @@ test('records totals and windows, deduplicates replay, and distinguishes exact r
     assert.doesNotMatch(bytes, new RegExp(secret), `telemetry must redact ${secret}`);
   }
   assert.equal(statSync(join(root, TOOL_FAILURE_TELEMETRY_FILE)).mode & 0o777, 0o600);
+});
+
+test('detects unchanged failed requests, closes the chain on success, and exposes deterministic remediation', t => {
+  const { root, telemetry } = fixture(t);
+  const failure = callId => shell(callId, 'failed', {
+    error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' },
+  });
+  telemetry.recordTurnEnd(turn('repeat-1', [failure('repeat-call-1')]));
+  telemetry.recordTurnEnd(turn('repeat-2', [failure('repeat-call-2')]));
+  telemetry.recordTurnEnd(turn('repeat-success', [shell('repeat-call-3', 'completed')]));
+  telemetry.recordTurnEnd(turn('new-cycle', [failure('repeat-call-4')]));
+
+  const state = readToolFailureTelemetry(root);
+  assert.equal(state.totals.repeatedUnchanged, 1);
+  assert.equal(state.recent.filter(row => row.repeatedUnchanged).length, 1);
+  assert.ok(state.recent.every(row => row.requestCycleClosed || row.turnKey === state.recent.at(-1).turnKey));
+  const view = readToolFailureTelemetryView(root, new Date(1_800_000_100_000));
+  assert.deepEqual(view.recurringPatterns, [{
+    tool: 'shell', category: 'process-spawn-enoent', count: 1, remediation: 'verify-path-or-binary',
+  }]);
+  assert.equal(view.recent.filter(row => row.repeatedUnchanged).length, 1);
+  assert.equal(view.recent.find(row => row.repeatedUnchanged).remediation, 'verify-path-or-binary');
+  assert.doesNotMatch(JSON.stringify(view), /requestKey|requestCycleClosed|TOP_SECRET_TOKEN|\/Users\/private/);
 });
 
 test('records bounded evidence gaps for missing history, close-before-end, and observer restart', t => {
@@ -145,6 +173,60 @@ test('migrates legacy counters into a separate summary instead of mixing meaning
   assert.equal(migrated.totals.infrastructureFailures, 0);
 });
 
+test('upgrades pre-retry-hygiene v2 state without discarding existing evidence', t => {
+  const { root, telemetry } = fixture(t);
+  telemetry.recordTurnEnd(turn('old-v2-turn', [shell('old-v2-call', 'failed', {
+    error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' },
+  })]));
+  const file = join(root, TOOL_FAILURE_TELEMETRY_FILE);
+  const oldV2 = JSON.parse(readFileSync(file, 'utf8'));
+  delete oldV2.totals.repeatedUnchanged;
+  for (const row of Object.values(oldV2.byTool)) delete row.repeatedUnchanged;
+  for (const row of Object.values(oldV2.byProvider)) delete row.repeatedUnchanged;
+  for (const row of oldV2.hourBuckets) delete row.repeatedUnchanged;
+  for (const row of oldV2.recent) {
+    delete row.requestKey;
+    delete row.requestCycleClosed;
+    delete row.repeatedUnchanged;
+    delete row.remediation;
+  }
+  writeFileSync(file, JSON.stringify(oldV2), { mode: 0o600 });
+
+  const upgraded = readToolFailureTelemetry(root);
+  assert.equal(upgraded.totals.infrastructureFailures, 1);
+  assert.equal(upgraded.totals.repeatedUnchanged, 0);
+  assert.equal(upgraded.byTool.shell.repeatedUnchanged, 0);
+  assert.equal(upgraded.byProvider['slp-codex-peer'].repeatedUnchanged, 0);
+  assert.equal(upgraded.hourBuckets[0].repeatedUnchanged, 0);
+  assert.deepEqual(upgraded.recent.map(row => ({
+    requestKey: row.requestKey,
+    requestCycleClosed: row.requestCycleClosed,
+    repeatedUnchanged: row.repeatedUnchanged,
+    remediation: row.remediation,
+  })), [{
+    requestKey: null,
+    requestCycleClosed: false,
+    repeatedUnchanged: false,
+    remediation: 'verify-path-or-binary',
+  }]);
+  assert.equal(readToolFailureTelemetryView(root).status, 'available');
+});
+
+test('does not mask invalid retry-hygiene fields as a legacy v2 upgrade', t => {
+  const { root, telemetry } = fixture(t);
+  telemetry.recordTurnEnd(turn('invalid-v2-turn', [shell('invalid-v2-call', 'failed', {
+    error: { message: 'Permission denied by sandbox' },
+  })]));
+  const file = join(root, TOOL_FAILURE_TELEMETRY_FILE);
+  const invalid = JSON.parse(readFileSync(file, 'utf8'));
+  invalid.totals.repeatedUnchanged = 'not-a-count';
+  delete invalid.recent[0].requestKey;
+  writeFileSync(file, JSON.stringify(invalid), { mode: 0o600 });
+
+  assert.throws(() => readToolFailureTelemetry(root), /invalid tool failure telemetry/);
+  assert.equal(readToolFailureTelemetryView(root).status, 'unavailable');
+});
+
 test('corrupt telemetry fails closed instead of overwriting evidence', t => {
   const { root } = fixture(t);
   const file = join(root, TOOL_FAILURE_TELEMETRY_FILE);
@@ -154,7 +236,8 @@ test('corrupt telemetry fails closed instead of overwriting evidence', t => {
   assert.equal(readFileSync(file, 'utf8'), before);
   assert.deepEqual(readToolFailureTelemetryView(root), {
     schemaVersion: 2, status: 'unavailable', startedAt: null, updatedAt: null, totals: null, windows: null, legacy: null,
-    byCategory: [], byTool: [], byProvider: [], recent: [], gaps: [], omitted: { recent: 0, gaps: 0 }, reason: 'invalid-state',
+    byCategory: [], byTool: [], byProvider: [], recent: [], recurringPatterns: [], gaps: [],
+    omitted: { recent: 0, gaps: 0 }, reason: 'invalid-state',
   });
 });
 
@@ -170,7 +253,7 @@ test('projects a bounded UI view without internal correlation hashes or signatur
   assert.deepEqual(view.byCategory, [{ category: 'process-spawn-enoent', count: 1 }]);
   assert.equal(view.recent[0].tool, 'shell');
   const bytes = JSON.stringify(view);
-  for (const secret of ['callKey', 'agentKey', 'turnKey', 'retryKey', 'signature', 'turn-secret-view', 'call-secret-view']) {
+  for (const secret of ['callKey', 'agentKey', 'turnKey', 'retryKey', 'requestKey', 'signature', 'turn-secret-view', 'call-secret-view']) {
     assert.doesNotMatch(bytes, new RegExp(secret));
   }
 });

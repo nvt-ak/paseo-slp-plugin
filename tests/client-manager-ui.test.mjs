@@ -8,9 +8,9 @@ import { act, deferredRpc, loadHooks } from './helpers/client-hooks-harness.mjs'
 const A = 'a'.repeat(64), B = 'b'.repeat(64);
 const emptyToolTelemetry = { schemaVersion: 2, status: 'not-recorded', startedAt: null, updatedAt: null,
   totals: null, windows: null, legacy: null, byCategory: [], byTool: [], byProvider: [], recent: [], gaps: [],
-  omitted: { recent: 0, gaps: 0 }, reason: 'not-recorded' };
+  recurringPatterns: [], omitted: { recent: 0, gaps: 0 }, reason: 'not-recorded' };
 const zeroToolCounters = { turnsObserved: 0, totalCalls: 0, infrastructureFailures: 0, toolRejections: 0,
-  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0, evidenceGaps: 0, unclassified: 0 };
+  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0, repeatedUnchanged: 0, evidenceGaps: 0, unclassified: 0 };
 export const colors = Object.fromEntries(['foreground', 'foregroundMuted', 'statusDanger', 'statusWarning', 'statusSuccess',
   'surface0', 'surface1', 'surface2', 'border', 'accent', 'accentForeground'].map(key => [key, '#123456']));
 const runtime = over => ({ schemaVersion: 1, target: { hostId: 'host-a', daemonHome: '/canonical/a' }, state: 'ACTIVE',
@@ -220,23 +220,26 @@ async function acknowledge(rig) {
 test('Overview shows bounded tool reliability classes, windows and evidence gaps', async t => {
   const telemetry = { schemaVersion: 2, status: 'available', startedAt: '2026-11-25T12:00:00.000Z', updatedAt: '2026-11-25T15:16:21.546Z',
     totals: { ...zeroToolCounters, turnsObserved: 12, totalCalls: 20, infrastructureFailures: 3, toolRejections: 2,
-      commandNonzero: 4, exactRecoveries: 1, laterSuccessHints: 2, evidenceGaps: 1 },
+      commandNonzero: 4, exactRecoveries: 1, laterSuccessHints: 2, repeatedUnchanged: 1, evidenceGaps: 1 },
     windows: {
       last24Hours: { ...zeroToolCounters, turnsObserved: 12, totalCalls: 20, infrastructureFailures: 3,
-        toolRejections: 2, commandNonzero: 4, exactRecoveries: 1, laterSuccessHints: 2, evidenceGaps: 1,
+        toolRejections: 2, commandNonzero: 4, exactRecoveries: 1, laterSuccessHints: 2, repeatedUnchanged: 1, evidenceGaps: 1,
         from: '2026-11-24T15:16:21.546Z', to: '2026-11-25T15:16:21.546Z' },
       last7Days: { ...zeroToolCounters, turnsObserved: 12, totalCalls: 20, infrastructureFailures: 3,
-        toolRejections: 2, commandNonzero: 4, exactRecoveries: 1, laterSuccessHints: 2, evidenceGaps: 1,
+        toolRejections: 2, commandNonzero: 4, exactRecoveries: 1, laterSuccessHints: 2, repeatedUnchanged: 1, evidenceGaps: 1,
         from: '2026-11-18T15:16:21.546Z', to: '2026-11-25T15:16:21.546Z' },
     },
     legacy: null,
     byCategory: [{ category: 'process-spawn-enoent', count: 3 }],
     byTool: [{ tool: 'shell', totalCalls: 7, infrastructureFailures: 3, toolRejections: 0, commandNonzero: 4,
-      exactRecoveries: 1, laterSuccessHints: 2 }],
+      exactRecoveries: 1, laterSuccessHints: 2, repeatedUnchanged: 1 }],
     byProvider: [],
     recent: [{ observedAt: '2026-11-25T15:16:20.000Z', provider: 'slp-codex-peer', tool: 'shell',
       outcomeClass: 'infrastructure-failure', category: 'process-spawn-enoent', code: null,
-      exactRecovery: true, laterSuccessHint: false, outcome: 'completed' }],
+      exactRecovery: true, laterSuccessHint: false, repeatedUnchanged: true,
+      remediation: 'verify-path-or-binary', outcome: 'completed' }],
+    recurringPatterns: [{ tool: 'shell', category: 'process-spawn-enoent', count: 1,
+      remediation: 'verify-path-or-binary' }],
     gaps: [{ observedAt: '2026-11-25T15:16:21.000Z', provider: 'slp-codex-lead', reason: 'unknown-boundary', outcome: 'unknown' }],
     omitted: { recent: 0, gaps: 0 }, reason: null };
   const rig = await managerRig(t, {}, { 'get-tool-failure-telemetry': async () => telemetry }, true);
@@ -252,6 +255,9 @@ test('Overview shows bounded tool reliability classes, windows and evidence gaps
   assert.match(text, /Infrastructure failures/);
   assert.match(text, /Tool rejections/);
   assert.match(text, /Command non-zero/);
+  assert.match(text, /Recurring unchanged requests/);
+  assert.match(text, /Verify the working directory/);
+  assert.match(text, /Failed requests were repeated unchanged/);
   assert.match(text, /process spawn enoent/);
   assert.match(text, /unknown boundary/);
   assert.match(text, /Turn boundary could not be verified/);

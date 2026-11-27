@@ -1001,6 +1001,16 @@ are likewise gaps rather than zero failures. A hard daemon stop can therefore be
 recognized only after the next plugin start, provided the turn-start record
 reached disk.
 
+Schema 2 also computes a private SHA-256 equality fingerprint from bounded
+request-bearing fields. Raw request material is discarded before persistence.
+When the same managed agent repeats the same failed request within ten minutes,
+the later incident is counted as an unchanged repeat. A success with the same
+fingerprint closes that request cycle. The Manager reports the top recurring
+safe tool/category pairs with a fixed remediation code, such as refreshing a
+schema or verifying a path. It does not block tool execution, rewrite prompts,
+or edit role policy automatically. Turning a recurring pattern into durable
+policy remains a reviewed code change with regression evidence.
+
 ### Desk bridge availability
 
 The `slp_desk` stdio MCP stays alive across plugin reloads and socket outages

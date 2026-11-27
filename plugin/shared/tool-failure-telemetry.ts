@@ -12,6 +12,13 @@ export const ToolOutcomeCategory = z.enum([
   "execution-unknown", "tool-rejection-other", "nonzero-exit",
 ]);
 
+export const ToolRemediation = z.enum([
+  "verify-path-or-binary", "bounded-idempotent-retry", "obtain-permission",
+  "inspect-network", "inspect-infrastructure", "refresh-schema", "refresh-route",
+  "refresh-record", "restore-capability", "refresh-revision", "inspect-durable-state",
+  "inspect-tool-rejection", "handle-exit-explicitly",
+]);
+
 export const ToolFailureGapReason = z.enum([
   "aborted", "missing-turn-id", "history-unavailable", "timeout",
   "history-rejected", "foreign-agent", "page-error", "page-reset",
@@ -33,6 +40,7 @@ const Counters = z.object({
   commandNonzero: Count,
   exactRecoveries: Count,
   laterSuccessHints: Count,
+  repeatedUnchanged: Count,
   evidenceGaps: Count,
   unclassified: Count,
 }).strict();
@@ -44,6 +52,7 @@ const Breakdown = z.object({
   commandNonzero: Count,
   exactRecoveries: Count,
   laterSuccessHints: Count,
+  repeatedUnchanged: Count,
 }).strict();
 
 export const ToolFailureTelemetryView = z.object({
@@ -72,8 +81,16 @@ export const ToolFailureTelemetryView = z.object({
     code: z.string().min(1).max(64).nullable(),
     exactRecovery: z.boolean(),
     laterSuccessHint: z.boolean(),
+    repeatedUnchanged: z.boolean(),
+    remediation: ToolRemediation,
     outcome: z.enum(["completed", "failed", "canceled"]),
   }).strict()).max(20),
+  recurringPatterns: z.array(z.object({
+    tool: Tool,
+    category: ToolOutcomeCategory,
+    count: Count,
+    remediation: ToolRemediation,
+  }).strict()).max(8),
   gaps: z.array(z.object({
     observedAt: Time,
     provider: Provider,

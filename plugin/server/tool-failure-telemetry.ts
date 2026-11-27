@@ -15,12 +15,24 @@ const MAX_GAPS = 100;
 const MAX_PROCESSED = 4096;
 const MAX_HOUR_BUCKETS = 8 * 24;
 const LATER_SUCCESS_WINDOW_MS = 10 * 60 * 1000;
+const MAX_REQUEST_FINGERPRINT_BYTES = 64 * 1024;
 
 export type ToolOutcomeClass = "infrastructure-failure" | "tool-rejection" | "command-nonzero";
 export type ToolOutcomeCategory =
   | "process-spawn-enoent" | "timeout" | "permission" | "network" | "infrastructure-unknown"
   | "schema" | "route-drift" | "invalid-record" | "capability-gap" | "revision-conflict"
   | "execution-unknown" | "tool-rejection-other" | "nonzero-exit";
+export type ToolRemediation =
+  | "verify-path-or-binary" | "bounded-idempotent-retry" | "obtain-permission"
+  | "inspect-network" | "inspect-infrastructure" | "refresh-schema" | "refresh-route"
+  | "refresh-record" | "restore-capability" | "refresh-revision" | "inspect-durable-state"
+  | "inspect-tool-rejection" | "handle-exit-explicitly";
+const remediationCodes = new Set<ToolRemediation>([
+  "verify-path-or-binary", "bounded-idempotent-retry", "obtain-permission",
+  "inspect-network", "inspect-infrastructure", "refresh-schema", "refresh-route",
+  "refresh-record", "restore-capability", "refresh-revision", "inspect-durable-state",
+  "inspect-tool-rejection", "handle-exit-explicitly",
+]);
 
 type TelemetryGapReason = TurnHistoryGapReason
   | "agent-closed-before-turn-end"
@@ -44,6 +56,7 @@ interface Counters {
   commandNonzero: number;
   exactRecoveries: number;
   laterSuccessHints: number;
+  repeatedUnchanged: number;
   evidenceGaps: number;
   unclassified: number;
 }
@@ -54,6 +67,7 @@ interface Breakdown {
   commandNonzero: number;
   exactRecoveries: number;
   laterSuccessHints: number;
+  repeatedUnchanged: number;
 }
 interface IncidentEntry {
   callKey: string;
@@ -67,8 +81,12 @@ interface IncidentEntry {
   outcomeClass: ToolOutcomeClass;
   category: ToolOutcomeCategory;
   code: string | null;
+  requestKey: string | null;
+  requestCycleClosed: boolean;
   exactRecovery: boolean;
   laterSuccessHint: boolean;
+  repeatedUnchanged: boolean;
+  remediation: ToolRemediation;
   outcome: "completed" | "failed" | "canceled";
 }
 interface GapEntry {
@@ -121,11 +139,12 @@ const validTime = (candidate: unknown) => typeof candidate === "string" && Numbe
 
 const emptyCounters = (): Counters => ({
   turnsObserved: 0, totalCalls: 0, infrastructureFailures: 0, toolRejections: 0,
-  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0, evidenceGaps: 0, unclassified: 0,
+  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0, repeatedUnchanged: 0,
+  evidenceGaps: 0, unclassified: 0,
 });
 const emptyBreakdown = (): Breakdown => ({
   totalCalls: 0, infrastructureFailures: 0, toolRejections: 0,
-  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0,
+  commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0, repeatedUnchanged: 0,
 });
 const counterFields = Object.keys(emptyCounters()) as (keyof Counters)[];
 const breakdownFields = Object.keys(emptyBreakdown()) as (keyof Breakdown)[];
@@ -187,6 +206,54 @@ const safeCode = (item: ToolCallTimelineItem): string | null => {
     if (allowed.has(normalized)) return normalized;
   }
   return null;
+};
+
+const canonicalize = (value: unknown, depth = 0): unknown => {
+  if (depth > 12 || value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(item => canonicalize(item, depth + 1));
+  if (!isRecord(value)) return String(value);
+  return Object.fromEntries(Object.keys(value).sort()
+    .filter(key => value[key] !== undefined)
+    .map(key => [key, canonicalize(value[key], depth + 1)]));
+};
+
+/** Opaque equality key only; raw request material never enters telemetry state or the RPC view. */
+export const requestFingerprint = (item: ToolCallTimelineItem): string | null => {
+  const detail: unknown = item.detail;
+  if (!isRecord(detail)) return null;
+  const type = detailTypeOf(item);
+  const fields = type === "shell" ? ["command", "cwd"]
+    : type === "read" ? ["filePath", "offset", "limit"]
+      : type === "write" ? ["filePath", "content"]
+        : type === "edit" ? ["filePath", "oldText", "newText"]
+          : type === "search" ? ["query", "path", "glob", "pattern"]
+            : ["input", "arguments", "request"];
+  const request = Object.fromEntries(fields.filter(field => detail[field] !== undefined)
+    .map(field => [field, detail[field]]));
+  if (Object.keys(request).length === 0) return null;
+  const serialized = JSON.stringify(canonicalize({ name: item.name.trim().toLowerCase(), type, request }));
+  if (Buffer.byteLength(serialized, "utf8") > MAX_REQUEST_FINGERPRINT_BYTES) return null;
+  return hash("tool-request", serialized);
+};
+
+export const remediationFor = (category: ToolOutcomeCategory): ToolRemediation => {
+  switch (category) {
+    case "process-spawn-enoent": return "verify-path-or-binary";
+    case "timeout": return "bounded-idempotent-retry";
+    case "permission": return "obtain-permission";
+    case "network": return "inspect-network";
+    case "infrastructure-unknown": return "inspect-infrastructure";
+    case "schema": return "refresh-schema";
+    case "route-drift": return "refresh-route";
+    case "invalid-record": return "refresh-record";
+    case "capability-gap": return "restore-capability";
+    case "revision-conflict": return "refresh-revision";
+    case "execution-unknown": return "inspect-durable-state";
+    case "tool-rejection-other": return "inspect-tool-rejection";
+    case "nonzero-exit": return "handle-exit-explicitly";
+  }
 };
 
 export function classifyToolFailure(item: AgentTimelineItem): ToolOutcomeClassification | null {
@@ -257,7 +324,10 @@ const validState = (value: unknown): value is ToolFailureTelemetryState => {
     || !Object.values(value.byProvider).every(validBreakdown)) return false;
   if (!Array.isArray(value.recent) || value.recent.length > MAX_RECENT || !value.recent.every(item =>
     isRecord(item) && digest(item.callKey) && digest(item.retryKey) && digest(item.agentKey)
-    && digest(item.turnKey) && digest(item.toolKey) && validTime(item.observedAt))) return false;
+    && digest(item.turnKey) && digest(item.toolKey) && validTime(item.observedAt)
+    && (item.requestKey === null || digest(item.requestKey)) && typeof item.requestCycleClosed === "boolean"
+    && typeof item.repeatedUnchanged === "boolean" && typeof item.remediation === "string"
+    && remediationCodes.has(item.remediation as ToolRemediation))) return false;
   if (!Array.isArray(value.gaps) || value.gaps.length > MAX_GAPS || !value.gaps.every(item =>
     isRecord(item) && digest(item.gapKey) && digest(item.agentKey) && digest(item.turnKey) && validTime(item.observedAt))) return false;
   if (!Array.isArray(value.hourBuckets) || value.hourBuckets.length > MAX_HOUR_BUCKETS || !value.hourBuckets.every(item =>
@@ -268,6 +338,51 @@ const validState = (value: unknown): value is ToolFailureTelemetryState => {
     && Array.isArray(value.processedCalls) && value.processedCalls.length <= MAX_PROCESSED && value.processedCalls.every(digest)
     && isRecord(value.active) && Object.entries(value.active).every(([agentKey, item]) =>
       digest(agentKey) && isRecord(item) && digest(item.turnKey) && typeof item.provider === "string" && validTime(item.startedAt));
+};
+
+/**
+ * P3 added retry-hygiene evidence while retaining schemaVersion 2. Upgrade only
+ * the fields that did not exist in the earlier v2 shape; explicitly invalid
+ * values remain untouched and are rejected by validState.
+ */
+const upgradePreRetryHygieneV2 = (value: unknown): ToolFailureTelemetryState | null => {
+  if (!isRecord(value) || value.schemaVersion !== 2) return null;
+  const missing = (record: Record<string, unknown>, field: string) => record[field] === undefined;
+  const breakdownNeedsUpgrade = (candidate: unknown) => isRecord(candidate)
+    && Object.values(candidate).some(row => isRecord(row) && missing(row, "repeatedUnchanged"));
+  const needsUpgrade = (isRecord(value.totals) && missing(value.totals, "repeatedUnchanged"))
+    || breakdownNeedsUpgrade(value.byTool) || breakdownNeedsUpgrade(value.byProvider)
+    || (Array.isArray(value.hourBuckets) && value.hourBuckets.some(row =>
+      isRecord(row) && missing(row, "repeatedUnchanged")))
+    || (Array.isArray(value.recent) && value.recent.some(row => isRecord(row)
+      && ["requestKey", "requestCycleClosed", "repeatedUnchanged", "remediation"].some(field => missing(row, field))));
+  if (!needsUpgrade) return null;
+
+  const addRepeatedCount = (candidate: unknown): unknown => isRecord(candidate)
+    ? { ...candidate, repeatedUnchanged: candidate.repeatedUnchanged === undefined ? 0 : candidate.repeatedUnchanged }
+    : candidate;
+  const upgradeBreakdowns = (candidate: unknown): unknown => isRecord(candidate)
+    ? Object.fromEntries(Object.entries(candidate).map(([key, row]) => [key, addRepeatedCount(row)]))
+    : candidate;
+  const candidate: unknown = {
+    ...value,
+    totals: addRepeatedCount(value.totals),
+    byTool: upgradeBreakdowns(value.byTool),
+    byProvider: upgradeBreakdowns(value.byProvider),
+    hourBuckets: Array.isArray(value.hourBuckets) ? value.hourBuckets.map(addRepeatedCount) : value.hourBuckets,
+    recent: Array.isArray(value.recent) ? value.recent.map(row => {
+      if (!isRecord(row)) return row;
+      const category = row.category as ToolOutcomeCategory;
+      return {
+        ...row,
+        requestKey: row.requestKey === undefined ? null : row.requestKey,
+        requestCycleClosed: row.requestCycleClosed === undefined ? false : row.requestCycleClosed,
+        repeatedUnchanged: row.repeatedUnchanged === undefined ? false : row.repeatedUnchanged,
+        remediation: row.remediation === undefined ? remediationFor(category) : row.remediation,
+      };
+    }) : value.recent,
+  };
+  return validState(candidate) ? candidate : null;
 };
 
 export function readToolFailureTelemetry(stableRoot: string, migrationTime = new Date()): ToolFailureTelemetryState {
@@ -283,6 +398,8 @@ export function readToolFailureTelemetry(stableRoot: string, migrationTime = new
   try {
     const parsed: unknown = JSON.parse(raw);
     if (validState(parsed)) return parsed;
+    const upgradedV2 = upgradePreRetryHygieneV2(parsed);
+    if (upgradedV2 !== null) return upgradedV2;
     if (validLegacyV1(parsed)) return migrateLegacyV1(parsed, migrationTime);
     throw new Error("invalid");
   } catch {
@@ -293,7 +410,8 @@ export function readToolFailureTelemetry(stableRoot: string, migrationTime = new
 const unavailableView = (status: "not-recorded" | "unavailable",
   reason: "not-recorded" | "invalid-state"): GetToolFailureTelemetryResult => ({
   schemaVersion: 2, status, startedAt: null, updatedAt: null, totals: null, windows: null, legacy: null,
-  byCategory: [], byTool: [], byProvider: [], recent: [], gaps: [], omitted: { recent: 0, gaps: 0 }, reason,
+  byCategory: [], byTool: [], byProvider: [], recent: [], recurringPatterns: [], gaps: [],
+  omitted: { recent: 0, gaps: 0 }, reason,
 });
 const sumWindow = (state: ToolFailureTelemetryState, hours: number, to: Date) => {
   const from = new Date(to.getTime() - hours * 60 * 60 * 1000);
@@ -319,8 +437,17 @@ export function readToolFailureTelemetryView(stableRoot: string, viewTime = new 
   const recent = state.recent.slice(-20).reverse().map(entry => ({
     observedAt: entry.observedAt, provider: entry.provider, tool: entry.tool,
     outcomeClass: entry.outcomeClass, category: entry.category, code: entry.code,
-    exactRecovery: entry.exactRecovery, laterSuccessHint: entry.laterSuccessHint, outcome: entry.outcome,
+    exactRecovery: entry.exactRecovery, laterSuccessHint: entry.laterSuccessHint,
+    repeatedUnchanged: entry.repeatedUnchanged, remediation: entry.remediation, outcome: entry.outcome,
   }));
+  const patterns = new Map<string, { tool: string; category: ToolOutcomeCategory; count: number; remediation: ToolRemediation }>();
+  for (const entry of state.recent) {
+    if (!entry.repeatedUnchanged) continue;
+    const key = `${entry.tool}\0${entry.category}`;
+    const pattern = patterns.get(key) ?? { tool: entry.tool, category: entry.category, count: 0, remediation: entry.remediation };
+    pattern.count++;
+    patterns.set(key, pattern);
+  }
   const gaps = state.gaps.slice(-20).reverse().map(entry => ({
     observedAt: entry.observedAt, provider: entry.provider, reason: entry.reason, outcome: entry.outcome,
   }));
@@ -336,7 +463,10 @@ export function readToolFailureTelemetryView(stableRoot: string, viewTime = new 
     byProvider: Object.entries(state.byProvider).map(([provider, counts]) => ({ provider, ...counts }))
       .sort((a, b) => b.infrastructureFailures - a.infrastructureFailures || b.toolRejections - a.toolRejections
         || b.commandNonzero - a.commandNonzero || a.provider.localeCompare(b.provider)).slice(0, 8),
-    recent, gaps,
+    recent,
+    recurringPatterns: [...patterns.values()].sort((a, b) => b.count - a.count
+      || a.tool.localeCompare(b.tool) || a.category.localeCompare(b.category)).slice(0, 8),
+    gaps,
     omitted: { recent: Math.max(0, state.recent.length - recent.length), gaps: Math.max(0, state.gaps.length - gaps.length) },
     reason: null,
   };
@@ -432,11 +562,23 @@ export function createToolFailureTelemetry(options: { stableRoot: string; now?: 
     return { agentKey, active };
   };
   const recordSuccess = (item: ToolCallTimelineItem, agentKey: string, toolKey: string, at: Date) => {
+    const requestKey = requestFingerprint(item);
+    if (requestKey !== null) {
+      for (const entry of state.recent) {
+        if (entry.agentKey === agentKey && entry.requestKey === requestKey) entry.requestCycleClosed = true;
+      }
+    }
     const retryOf = retryReference(item);
     const exact = retryOf === null ? null : [...state.recent].reverse().find(entry =>
       entry.agentKey === agentKey && entry.retryKey === hash("retry-call", agentKey, retryOf) && !entry.exactRecovery);
     if (exact) {
       exact.exactRecovery = true;
+      exact.requestCycleClosed = true;
+      if (exact.requestKey !== null) {
+        for (const entry of state.recent) {
+          if (entry.agentKey === agentKey && entry.requestKey === exact.requestKey) entry.requestCycleClosed = true;
+        }
+      }
       increment("exactRecoveries", at);
       incrementBreakdown(exact.provider, exact.tool, "exactRecoveries");
       return;
@@ -470,6 +612,7 @@ export function createToolFailureTelemetry(options: { stableRoot: string; now?: 
       state.processedCalls = state.processedCalls.slice(-MAX_PROCESSED);
       const tool = safeToolName(item);
       const toolKey = toolIdentity(item);
+      const requestKey = requestFingerprint(item);
       increment("totalCalls", at);
       incrementBreakdown(provider, tool, "totalCalls");
       const classification = classifyToolFailure(item);
@@ -483,12 +626,21 @@ export function createToolFailureTelemetry(options: { stableRoot: string; now?: 
       increment(counter, at);
       incrementBreakdown(provider, tool, counter);
       if (!classification.classified) increment("unclassified", at);
+      const repeatedUnchanged = requestKey !== null && [...state.recent].reverse().some(entry =>
+        entry.agentKey === agentKey && entry.requestKey === requestKey && !entry.requestCycleClosed
+        && at.getTime() - Date.parse(entry.observedAt) >= 0
+        && at.getTime() - Date.parse(entry.observedAt) <= LATER_SUCCESS_WINDOW_MS);
+      if (repeatedUnchanged) {
+        increment("repeatedUnchanged", at);
+        incrementBreakdown(provider, tool, "repeatedUnchanged");
+      }
       state.byCategory[classification.category] = (state.byCategory[classification.category] ?? 0) + 1;
       state.recent.push({
         callKey, retryKey: hash("retry-call", agentKey, item.callId), agentKey, turnKey, toolKey,
         observedAt: at.toISOString(), provider, tool, outcomeClass: classification.outcomeClass,
-        category: classification.category, code: classification.code, exactRecovery: false,
-        laterSuccessHint: false, outcome: event.outcome.kind,
+        category: classification.category, code: classification.code, requestKey, requestCycleClosed: false,
+        exactRecovery: false, laterSuccessHint: false, repeatedUnchanged,
+        remediation: remediationFor(classification.category), outcome: event.outcome.kind,
       });
       state.recent = state.recent.slice(-MAX_RECENT);
     }
