@@ -796,7 +796,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         </Card></>
       ) : null}
 
-      {target ? <ToolFailureTelemetryCard colors={colors} telemetry={toolFailureTelemetry} /> : null}
+      {target ? <ToolFailureTelemetryCard colors={colors} telemetry={toolFailureTelemetry} compact={compact} /> : null}
       </View>
 
       <View style={[styles.pageStack, sectionShown("worktrees")]}>

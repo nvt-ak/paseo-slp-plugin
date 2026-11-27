@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { GetToolFailureTelemetryRequest, GetToolFailureTelemetryResult } from "../../shared/tool-failure-telemetry.ts";
 import type { TargetValue } from "../../shared/contracts.ts";
 import { useTargetSnapshot } from "../target-async.ts";
@@ -54,7 +54,11 @@ const remediationLabel = (code: string) => ({
   "handle-exit-explicitly": "Handle the expected exit code explicitly; investigate unexpected non-zero exits.",
 }[code] ?? "Inspect the evidence and change the request before retrying.");
 
-export function ToolFailureTelemetryCard({ colors, telemetry }: { colors: Colors; telemetry: ToolFailureTelemetryCardState }) {
+export function ToolFailureTelemetryCard({ colors, telemetry, compact }: {
+  colors: Colors;
+  telemetry: ToolFailureTelemetryCardState;
+  compact: boolean;
+}) {
   const view = telemetry.data;
   const day = view?.status === "available" ? view.windows?.last24Hours : null;
   const status = !view ? null : view.status === "available" && view.totals && day
@@ -125,20 +129,25 @@ export function ToolFailureTelemetryCard({ colors, telemetry }: { colors: Colors
       </View> : null}
       {view.recent.length > 0 ? <View style={{ gap: 8 }}>
         <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Recent non-success outcomes</Text>
-        {view.recent.map((row, index) => <View key={`${row.observedAt}:${index}`} style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
-          <View style={styles.chipRow}>
-            <Badge colors={colors} label={label(row.outcomeClass)} tone={outcomeTone(row.outcomeClass)} />
-            {row.exactRecovery ? <Badge colors={colors} label="Exact retry recovered" tone="good" /> : null}
-            {!row.exactRecovery && row.laterSuccessHint ? <Badge colors={colors} label="Later success hint" tone="managed" /> : null}
-            {row.repeatedUnchanged ? <Badge colors={colors} label="Unchanged request repeated" tone="bad" /> : null}
-          </View>
-          <KV colors={colors} label="Category / code" value={`${label(row.category)}${row.code ? ` / ${row.code}` : ""}`} />
-          <KV colors={colors} label="Provider / tool" value={`${row.provider} / ${row.tool}`} />
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{remediationLabel(row.remediation)}</Text>
-          <KV colors={colors} label="Observed" value={formatTimestamp(row.observedAt)}
-            valueAccessibilityLabel={timestampAccessibilityLabel("Observed", row.observedAt)} />
-        </View>)}
-        {view.omitted.recent > 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>+{view.omitted.recent} older outcomes omitted.</Text> : null}
+        <ScrollView accessibilityLabel="Recent non-success outcomes"
+          style={[detail.recentList, compact && detail.recentListCompact]}
+          contentContainerStyle={detail.recentListContent}
+          nestedScrollEnabled showsVerticalScrollIndicator>
+          {view.recent.map((row, index) => <View key={`${row.observedAt}:${index}`} style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
+            <View style={styles.chipRow}>
+              <Badge colors={colors} label={label(row.outcomeClass)} tone={outcomeTone(row.outcomeClass)} />
+              {row.exactRecovery ? <Badge colors={colors} label="Exact retry recovered" tone="good" /> : null}
+              {!row.exactRecovery && row.laterSuccessHint ? <Badge colors={colors} label="Later success hint" tone="managed" /> : null}
+              {row.repeatedUnchanged ? <Badge colors={colors} label="Unchanged request repeated" tone="bad" /> : null}
+            </View>
+            <KV colors={colors} label="Category / code" value={`${label(row.category)}${row.code ? ` / ${row.code}` : ""}`} />
+            <KV colors={colors} label="Provider / tool" value={`${row.provider} / ${row.tool}`} />
+            <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{remediationLabel(row.remediation)}</Text>
+            <KV colors={colors} label="Observed" value={formatTimestamp(row.observedAt)}
+              valueAccessibilityLabel={timestampAccessibilityLabel("Observed", row.observedAt)} />
+          </View>)}
+          {view.omitted.recent > 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>+{view.omitted.recent} older outcomes omitted.</Text> : null}
+        </ScrollView>
       </View> : null}
       {view.gaps.length > 0 ? <View style={{ gap: 8 }}>
         <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Coverage gaps</Text>
@@ -174,6 +183,9 @@ const detail = StyleSheet.create({
   readoutValue: { fontSize: 23, lineHeight: 28, fontWeight: "700" },
   sectionLabel: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
   evidenceRow: { borderTopWidth: 1, paddingTop: 11, gap: 5 },
+  recentList: { maxHeight: 420 },
+  recentListCompact: { maxHeight: 320 },
+  recentListContent: { gap: 8, paddingRight: 6 },
   notice: { borderWidth: 1, padding: 12, gap: 6 },
   gapTitle: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
 });

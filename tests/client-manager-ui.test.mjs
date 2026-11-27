@@ -267,6 +267,10 @@ test('Overview shows bounded tool reliability classes, windows and evidence gaps
   assert.ok(displayed.includes(rig.mod.formatTimestamp(telemetry.recent[0].observedAt)));
   assert.ok(!displayed.includes(telemetry.updatedAt));
   assert.ok(!displayed.includes(telemetry.recent[0].observedAt));
+  const recentOutcomes = rig.renderer.root.findByProps({ accessibilityLabel: 'Recent non-success outcomes' });
+  assert.equal(recentOutcomes.type.displayName, 'ScrollView');
+  assert.equal(recentOutcomes.props.nestedScrollEnabled, true);
+  assert.equal(recentOutcomes.props.showsVerticalScrollIndicator, true);
   const before = rig.calls.filter(call => call.name === 'get-tool-failure-telemetry').length;
   const card = rig.renderer.root.findAll(node => node.type.name === 'ToolFailureTelemetryCard')[0];
   await act(async () => card.props.telemetry.refresh());
