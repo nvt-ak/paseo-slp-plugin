@@ -314,6 +314,8 @@ test('AI analysis receives bounded evidence and persists a human-gated improveme
   assert.equal(analyzed.candidate.template, 'verify-execution-prerequisites');
   assert.equal(analyzed.candidate.confidence, 0.82);
   assert.equal(analyzed.candidate.repeatedUnchanged, 2);
+  assert.equal(improvement.get(root).candidate.stale, false,
+    'wall-clock movement alone must not stale an unchanged evidence window');
   assert.doesNotMatch(JSON.stringify(outbound), /TOP_SECRET_TOKEN|\/Users\/private|requestKey|callKey|agentKey|turnKey/);
   assert.deepEqual(Object.keys(outbound.state).sort(), ['byCategory', 'byTool', 'gaps', 'recurringPatterns', 'updatedAt', 'windows']);
 
@@ -324,6 +326,7 @@ test('AI analysis receives bounded evidence and persists a human-gated improveme
       candidateId: candidate.id, expectedUpdatedAt: candidate.updatedAt, action,
     }).candidate;
     assert.equal(candidate.status, status);
+    assert.equal(candidate.stale, false);
   }
   telemetry.recordTurnEnd(turn('analysis-new-evidence', [failure('analysis-call-4')]));
   assert.equal(improvement.get(root).candidate.stale, true);

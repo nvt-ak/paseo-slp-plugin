@@ -339,10 +339,15 @@ test('AI tool analysis exposes a structured candidate and human-gated lifecycle'
     status, stale: false, template: 'verify-execution-prerequisites', confidence: 0.82,
     tool: 'shell', category: 'process-spawn-enoent', occurrences: 3, repeatedUnchanged: 2, evidenceGaps: 0,
   });
+  const analyses = deferredRpc();
+  let improvementReads = 0;
   const rig = await managerRig(t, {}, {
     'get-tool-failure-telemetry': async () => telemetry,
-    'get-tool-failure-improvement': async () => view(),
-    'analyze-tool-failures': async () => ({ schemaVersion: 1, candidate: candidate = makeCandidate('proposed') }),
+    'get-tool-failure-improvement': async () => {
+      if (++improvementReads > 1) throw new Error('fixture reconciliation read failed');
+      return view();
+    },
+    'analyze-tool-failures': input => analyses.rpc(input),
     'update-tool-improvement': async input => ({ schemaVersion: 1,
       candidate: candidate = makeCandidate(input.action === 'approve' ? 'approved' : 'dismissed') }),
   }, true);
@@ -350,8 +355,19 @@ test('AI tool analysis exposes a structured candidate and human-gated lifecycle'
   let text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Analyze failure patterns/);
   const card = rig.renderer.root.findAll(node => node.type.name === 'ToolFailureTelemetryCard')[0];
-  await act(async () => card.props.improvement.analyze(telemetry.updatedAt));
+  let pendingAnalysis;
+  await act(async () => { pendingAnalysis = card.props.improvement.analyze(telemetry.updatedAt); });
+  const progress = rig.renderer.root.findAll(node => node.type === 'View' && node.props.accessibilityRole === 'progressbar');
+  assert.equal(progress.length, 1);
+  assert.equal(progress[0].props.accessibilityLabel, 'Analyzing latest tool reliability evidence');
+  assert.match(JSON.stringify(rig.renderer.toJSON()), /Analyzing latest evidence/);
+  await act(async () => {
+    analyses.calls[0].resolve({ schemaVersion: 1, candidate: candidate = makeCandidate('proposed') });
+    await pendingAnalysis;
+  });
+  assert.equal(rig.renderer.root.findAll(node => node.type === 'View' && node.props.accessibilityRole === 'progressbar').length, 0);
   text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Improvement state unavailable/);
   assert.match(text, /Execution prerequisites are the strongest supported cause/);
   assert.match(text, /Approve for implementation/);
   assert.match(text, /82%/);

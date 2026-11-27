@@ -67,9 +67,16 @@ const readState = (stableRoot: string): ImprovementState => {
   throw new Error("invalid tool improvement state");
 };
 
+const stableWindowEvidence = (window: NonNullable<GetToolFailureTelemetryResult["windows"]>["last24Hours"]) => {
+  const { from: _from, to: _to, ...counters } = window;
+  return counters;
+};
 const evidenceMaterial = (view: GetToolFailureTelemetryResult) => ({
   updatedAt: view.updatedAt,
-  windows: view.windows,
+  windows: view.windows === null ? null : {
+    last24Hours: stableWindowEvidence(view.windows.last24Hours),
+    last7Days: stableWindowEvidence(view.windows.last7Days),
+  },
   byCategory: view.byCategory,
   byTool: view.byTool,
   recurringPatterns: view.recurringPatterns,

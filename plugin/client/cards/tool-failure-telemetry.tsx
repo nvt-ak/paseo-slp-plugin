@@ -42,22 +42,27 @@ export function useToolFailureImprovement({ target, targetKey, callGet, callAnal
   const generation = useRef(0);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"analyze" | "update" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   useEffect(() => {
     generation.current++;
     busyRef.current = false;
     setBusy(false);
+    setBusyAction(null);
     setActionError(null);
   }, [targetKey]);
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async <T,>(kind: "analyze" | "update", action: () => Promise<T>,
+    applyResult: (result: T) => void) => {
     if (!target || busyRef.current) return null;
     const runGeneration = generation.current;
     busyRef.current = true;
     setBusy(true);
+    setBusyAction(kind);
     setActionError(null);
     try {
-      await action();
+      const result = await action();
       if (runGeneration !== generation.current) return null;
+      applyResult(result);
       return await snapshot.reload(target);
     } catch (error) {
       if (runGeneration === generation.current) setActionError(error instanceof Error ? error.message : String(error));
@@ -66,6 +71,7 @@ export function useToolFailureImprovement({ target, targetKey, callGet, callAnal
       if (runGeneration === generation.current) {
         busyRef.current = false;
         setBusy(false);
+        setBusyAction(null);
       }
     }
   };
@@ -74,12 +80,14 @@ export function useToolFailureImprovement({ target, targetKey, callGet, callAnal
     error: snapshot.error,
     loaded: snapshot.loaded,
     busy,
+    busyAction,
     actionError,
-    analyze: (expectedEvidenceUpdatedAt: string) => run(() => callAnalyze({
-      schemaVersion: 1, target: target!, expectedEvidenceUpdatedAt,
-    })),
+    analyze: (expectedEvidenceUpdatedAt: string) => run("analyze",
+      () => callAnalyze({ schemaVersion: 1, target: target!, expectedEvidenceUpdatedAt }),
+      result => snapshot.replace(current => current === null ? current : { ...current, candidate: result.candidate })),
     update: (candidateId: string, expectedUpdatedAt: string, action: UpdateToolImprovementRequest["action"]) =>
-      run(() => callUpdate({ schemaVersion: 1, target: target!, candidateId, expectedUpdatedAt, action })),
+      run("update", () => callUpdate({ schemaVersion: 1, target: target!, candidateId, expectedUpdatedAt, action }),
+        result => snapshot.replace(current => current === null ? current : { ...current, candidate: result.candidate })),
   };
 }
 
@@ -302,6 +310,20 @@ function ImprovementAnalysis({ colors, telemetry, improvement }: {
     {improvement.error ? <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Improvement state unavailable. Refresh the Manager surface to retry.</Text> : null}
     {improvement.actionError ? <Text selectable style={[styles.mutedSmall, { color: colors.statusDanger }]}>{improvement.actionError}</Text> : null}
     {view ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{view.eligibility.detail}</Text> : null}
+    {improvement.busyAction === "analyze" ? <View
+      accessibilityLiveRegion="polite"
+      style={detail.analysisProgress}
+    >
+      <Text style={[styles.mutedSmall, { color: colors.foreground }]}>Analyzing latest evidence…</Text>
+      <View
+        accessibilityRole="progressbar"
+        accessibilityLabel="Analyzing latest tool reliability evidence"
+        accessibilityValue={{ text: "In progress" }}
+        style={[detail.progressTrack, { backgroundColor: colors.surface2 }]}
+      >
+        <View style={[detail.progressIndicator, { backgroundColor: colors.accent }]} />
+      </View>
+    </View> : null}
     {candidate && copy ? <View style={[detail.analysisResult, { borderColor: colors.border }]}>
       <KV colors={colors} label="Assessment" value={copy.assessment} />
       <KV colors={colors} label="Confidence" value={`${Math.round(candidate.confidence * 100)}%`} />
@@ -353,5 +375,8 @@ const detail = StyleSheet.create({
   recentListContent: { gap: 8, paddingRight: 6 },
   notice: { borderWidth: 1, padding: 12, gap: 6 },
   analysisResult: { borderWidth: 1, padding: 12, gap: 8 },
+  analysisProgress: { gap: 6 },
+  progressTrack: { width: "100%", height: 6, borderRadius: 999, overflow: "hidden" },
+  progressIndicator: { width: "45%", height: "100%", borderRadius: 999 },
   gapTitle: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
 });
