@@ -246,8 +246,10 @@ The SLP screen exposes the bounded aggregate in Overview → Tool reliability, w
 Refresh action, recurring unchanged-request guidance and distinct not-recorded, invalid-state and read-error states.
 When bounded failure evidence reaches its threshold, the same card can make an
 explicit Jev analysis call using sanitized aggregates only. The resulting
-improvement candidate remains human-gated through approval, implementation and
-verification states; no button automatically edits policy or source code.
+improvement candidate remains human-gated. Approving a fresh candidate activates
+one packaged, allowlisted tool-call instruction for managed SLP role delivery;
+raw Jev text is never injected and no button edits policy or source code. The
+active binding must first match the runtime candidate embedded in the plugin.
 
 ## Optional capabilities
 

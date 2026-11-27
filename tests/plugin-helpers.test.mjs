@@ -151,6 +151,44 @@ test('managed bundle injects the communication language only when the state file
   assert.ok(!unmanaged.instructions.includes('Communication language:'));
 });
 
+test('managed bundle injects only an activated allowlisted tool improvement', t => {
+  const dir = fixture(t), installed = join(dir, 'release');
+  install(root, installed);
+  const home = join(dir, 'daemon-home');
+  const stateDir = join(home, 'slp-runtime/state');
+  const state = join(stateDir, 'tool-failure-improvements.json');
+  mkdirSync(stateDir, { recursive: true });
+  const env = {
+    SLP_MANAGED_RUNTIME: '1', SLP_NODE_BIN: '/n/bin/node',
+    SLP_RUNTIME_ROOT: installed, SLP_DAEMON_HOME: home,
+  };
+  const render = () => roleBundle(installed, 'peer', env).instructions;
+  const write = (status, template = 'correct-request-contract') => writeFileSync(state, JSON.stringify({
+    schemaVersion: 1,
+    candidates: [{ status, template, proposal: 'UNTRUSTED RAW TEXT MUST NEVER ENTER THE PROMPT' }],
+  }));
+  for (const status of ['proposed', 'approved', 'dismissed', 'ineffective']) {
+    write(status);
+    assert.doesNotMatch(render(), /Approved tool reliability improvement|UNTRUSTED RAW TEXT/, status);
+  }
+  write('implemented');
+  assert.match(render(), /Approved tool reliability improvement/);
+  assert.match(render(), /Validate the current tool schema before dispatch/);
+  assert.doesNotMatch(render(), /UNTRUSTED RAW TEXT/);
+  const liveDelivery = roleDelivery(installed, 'peer', env);
+  write('ineffective');
+  assert.doesNotMatch(liveDelivery.anchor(), /Approved tool reliability improvement/);
+  write('implemented');
+  assert.match(liveDelivery.anchor(), /Approved tool reliability improvement/,
+    'ACP prompt delivery refreshes activated guidance without mixing policy candidates');
+  write('verified');
+  assert.match(render(), /Approved tool reliability improvement/);
+  write('implemented', 'unknown-template');
+  assert.doesNotMatch(render(), /Approved tool reliability improvement|UNTRUSTED RAW TEXT/);
+  assert.doesNotMatch(roleBundle(installed, 'peer', { SLP_DAEMON_HOME: home }).instructions,
+    /Approved tool reliability improvement/);
+});
+
 test('role instructions carry the spawn kit and policy locators at session entry', t => {
   const dir = fixture(t), installed = join(dir, 'release');
   install(root, installed);

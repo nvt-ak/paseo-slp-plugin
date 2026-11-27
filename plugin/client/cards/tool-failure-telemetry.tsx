@@ -168,11 +168,12 @@ const improvementCopy = (template: string) => ({
   verification: "Refresh the candidate and inspect the bounded evidence.",
 });
 
-export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compact }: {
+export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compact, runtimeGuidanceReady }: {
   colors: Colors;
   telemetry: ToolFailureTelemetryCardState;
   improvement: ToolFailureImprovementCardState;
   compact: boolean;
+  runtimeGuidanceReady: boolean;
 }) {
   const [recentOpen, setRecentOpen] = useState(false);
   const [gapsOpen, setGapsOpen] = useState(false);
@@ -219,7 +220,8 @@ export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compa
         value={`${view.windows.last24Hours.repeatedUnchanged} unchanged failed request${view.windows.last24Hours.repeatedUnchanged === 1 ? "" : "s"} repeated · last 24h`} />
       <KV colors={colors} label="Updated" value={formatTimestamp(view.updatedAt)}
         valueAccessibilityLabel={view.updatedAt ? timestampAccessibilityLabel("Updated", view.updatedAt) : undefined} />
-      <ImprovementAnalysis colors={colors} telemetry={view} improvement={improvement} />
+      <ImprovementAnalysis colors={colors} telemetry={view} improvement={improvement}
+        runtimeGuidanceReady={runtimeGuidanceReady} />
       {view.legacy ? <View style={[detail.notice, { borderColor: colors.statusWarning }]}>
         <Text style={[detail.gapTitle, { color: colors.foreground }]}>Legacy evidence kept separate</Text>
         <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>The earlier counter mixed failure meanings and inferred recovery from later same-tool success, so it is excluded from v2 reliability rates.</Text>
@@ -288,10 +290,11 @@ export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compa
   </Card>;
 }
 
-function ImprovementAnalysis({ colors, telemetry, improvement }: {
+function ImprovementAnalysis({ colors, telemetry, improvement, runtimeGuidanceReady }: {
   colors: Colors;
   telemetry: GetToolFailureTelemetryResult;
   improvement: ToolFailureImprovementCardState;
+  runtimeGuidanceReady: boolean;
 }) {
   const view = improvement.data;
   const candidate = view?.candidate ?? null;
@@ -306,7 +309,9 @@ function ImprovementAnalysis({ colors, telemetry, improvement }: {
         tone={candidate.stale ? "draft" : candidate.status === "verified" ? "good"
           : candidate.status === "ineffective" || candidate.status === "dismissed" ? "neutral" : "managed"} /> : null}
     </View>
-    <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Jev receives only bounded, sanitized counters and safe categories. It selects a structured improvement template; it cannot edit policy or source code.</Text>
+    <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Jev receives only bounded, sanitized counters and safe categories. It selects a packaged improvement template; Human approval activates that allowlisted guidance for managed SLP sessions without editing source code.</Text>
+    {!runtimeGuidanceReady && (candidate?.status === "proposed" || candidate?.status === "approved") ?
+      <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Apply the current SLP runtime update before activation. The active role bundle cannot consume this guidance yet.</Text> : null}
     {improvement.error ? <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Improvement state unavailable. Refresh the Manager surface to retry.</Text> : null}
     {improvement.actionError ? <Text selectable style={[styles.mutedSmall, { color: colors.statusDanger }]}>{improvement.actionError}</Text> : null}
     {view ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{view.eligibility.detail}</Text> : null}
@@ -336,12 +341,14 @@ function ImprovementAnalysis({ colors, telemetry, improvement }: {
         label={candidate ? "Analyze latest evidence" : "Analyze failure patterns"}
         disabled={improvement.busy} onPress={() => { void improvement.analyze(telemetry.updatedAt!); }} /> : null}
       {candidate?.status === "proposed" ? <>
-        <Button colors={colors} label="Approve for implementation" disabled={improvement.busy || candidate.stale}
+        <Button colors={colors} label="Approve & activate improvement"
+          disabled={improvement.busy || candidate.stale || !runtimeGuidanceReady}
           onPress={() => act("approve")} />
         <Button colors={colors} label="Dismiss" disabled={improvement.busy} onPress={() => act("dismiss")} />
       </> : null}
-      {candidate?.status === "approved" ? <Button colors={colors} label="Mark implemented"
-        disabled={improvement.busy || candidate.stale} onPress={() => act("mark-implemented")} /> : null}
+      {candidate?.status === "approved" ? <Button colors={colors} label="Activate approved improvement"
+        disabled={improvement.busy || candidate.stale || !runtimeGuidanceReady}
+        onPress={() => act("mark-implemented")} /> : null}
       {candidate?.status === "implemented" ? <>
         <Button colors={colors} label="Mark verified" disabled={improvement.busy || candidate.stale}
           onPress={() => act("mark-verified")} />

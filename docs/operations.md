@@ -1007,9 +1007,10 @@ When the same managed agent repeats the same failed request within ten minutes,
 the later incident is counted as an unchanged repeat. A success with the same
 fingerprint closes that request cycle. The Manager reports the top recurring
 safe tool/category pairs with a fixed remediation code, such as refreshing a
-schema or verifying a path. It does not block tool execution, rewrite prompts,
-or edit role policy automatically. Turning a recurring pattern into durable
-policy remains a reviewed code change with regression evidence.
+schema or verifying a path. It does not block tool execution or edit role-policy
+source. Turning a recurring pattern into runtime guidance requires a fresh
+candidate plus explicit Human approval; changing the closed instruction catalog
+remains a reviewed code change with regression evidence.
 
 When the rolling evidence reaches a bounded threshold — at least two unchanged
 repeats, a recurring pattern count of three, or an infrastructure-failure rate
@@ -1028,9 +1029,18 @@ twenty most recent candidates. This plugin state is required because the
 Manager owns the explicit analysis/approval interaction and the Jev credential;
 the repository protocol and harness own neither. Each candidate binds to a hash
 of the sanitized telemetry snapshot and becomes **Stale** when evidence changes.
-The Human controls the lifecycle: Proposed → Approved → Implemented → Verified
-or Ineffective, with Dismissed available from Proposed. These buttons record a
-decision only; they never edit repository source, role policy or prompts.
+The Human controls the lifecycle. **Approve & activate improvement** moves a
+fresh Proposed candidate directly to Implemented and selects its packaged,
+allowlisted instruction for managed SLP role delivery; it never injects raw Jev
+text or edits repository source. Activation is disabled until the active binding
+matches the plugin's embedded runtime candidate, because an older role bundle
+cannot consume the guidance. Existing Approved records from earlier versions
+require **Activate approved improvement**. Implemented can become Verified or
+Ineffective, and Dismissed remains available from Proposed. Proposed, Approved,
+Dismissed, Ineffective, stale and unknown templates do not affect runtime
+guidance. The overlay grants no new scope, authority, permission, retry budget or
+acceptance claim. ACP transports refresh it per prompt; other managed transports
+receive it when their role instructions are rendered for a new agent.
 
 ### Desk bridge availability
 

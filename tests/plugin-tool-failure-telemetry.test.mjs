@@ -320,7 +320,7 @@ test('AI analysis receives bounded evidence and persists a human-gated improveme
   assert.deepEqual(Object.keys(outbound.state).sort(), ['byCategory', 'byTool', 'gaps', 'recurringPatterns', 'updatedAt', 'windows']);
 
   let candidate = analyzed.candidate;
-  for (const [action, status] of [['approve', 'approved'], ['mark-implemented', 'implemented'], ['mark-verified', 'verified']]) {
+  for (const [action, status] of [['approve', 'implemented'], ['mark-verified', 'verified']]) {
     candidate = improvement.update(root, {
       schemaVersion: 1, target: { hostId: 'host-a', daemonHome: '/private/home' },
       candidateId: candidate.id, expectedUpdatedAt: candidate.updatedAt, action,

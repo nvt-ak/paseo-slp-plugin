@@ -349,9 +349,9 @@ test('AI tool analysis exposes a structured candidate and human-gated lifecycle'
     },
     'analyze-tool-failures': input => analyses.rpc(input),
     'update-tool-improvement': async input => ({ schemaVersion: 1,
-      candidate: candidate = makeCandidate(input.action === 'approve' ? 'approved' : 'dismissed') }),
+      candidate: candidate = makeCandidate(input.action === 'approve' ? 'implemented' : 'dismissed') }),
   }, true);
-  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  await act(async () => rig.reads.calls[0].resolve(runtime({ embeddedCandidateSha256: A })));
   let text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Analyze failure patterns/);
   const card = rig.renderer.root.findAll(node => node.type.name === 'ToolFailureTelemetryCard')[0];
@@ -369,12 +369,12 @@ test('AI tool analysis exposes a structured candidate and human-gated lifecycle'
   text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Improvement state unavailable/);
   assert.match(text, /Execution prerequisites are the strongest supported cause/);
-  assert.match(text, /Approve for implementation/);
+  assert.match(text, /Approve & activate improvement/);
   assert.match(text, /82%/);
   await act(async () => card.props.improvement.update(candidate.id, candidate.updatedAt, 'approve'));
   text = JSON.stringify(rig.renderer.toJSON());
-  assert.match(text, /Mark implemented/);
-  assert.doesNotMatch(text, /Approve for implementation/);
+  assert.match(text, /Mark verified/);
+  assert.doesNotMatch(text, /Approve & activate improvement/);
 });
 
 test('Runtime details keeps secondary evidence collapsed and formats operation times', async t => {

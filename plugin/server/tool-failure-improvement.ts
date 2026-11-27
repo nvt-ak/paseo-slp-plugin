@@ -226,7 +226,7 @@ export function createToolFailureImprovement(options: {
       throw new OperationConflict("IDEMPOTENCY_CONFLICT", "tool improvement candidate changed — refresh and retry");
     }
     const transitions = {
-      approve: ["proposed", "approved"], dismiss: ["proposed", "dismissed"],
+      approve: ["proposed", "implemented"], dismiss: ["proposed", "dismissed"],
       "mark-implemented": ["approved", "implemented"],
       "mark-verified": ["implemented", "verified"],
       "mark-ineffective": ["implemented", "ineffective"],

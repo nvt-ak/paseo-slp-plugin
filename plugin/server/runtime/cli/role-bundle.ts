@@ -6,6 +6,7 @@ import { roles, orchestrates } from './profiles.ts';
 import { files, hash, readJson } from './package.ts';
 import { spawnKit } from './spawn-kit.ts';
 import { SLP_ROLE_PREFIX, ROLE_PREFIX_TERMINAL, SPAWN_KIT_PREFIX, POLICY_LOCATORS_PREFIX, LOCATOR_DIRECTORY_PREFIX, SESSION_LOCATOR_CAPTION } from '../../../shared/runtime/session-delivery.ts';
+import { activeToolImprovementTemplate, TOOL_IMPROVEMENT_RUNTIME_INSTRUCTIONS } from '../../../shared/runtime/tool-improvement.ts';
 
 // A Role bundle is the exact policy bytes a role receives at session entry.
 // This module owns which policy files reach each role and in what order.
@@ -59,6 +60,33 @@ function communicationLanguage(env: Environment, explicitUnset = false) {
     ? "Communication language: not set — this replaces earlier runtime language settings; follow the current assignment, and direct replies to the Human mirror the Human's current language.\n"
     : '';
   return `Communication language: ${value} — all text you send to other seats uses it, including prompts and inline assignment fields in create_agent/send_agent_prompt requests, plus team artifacts (reports, assignments, briefs, handbacks, notebook entries); direct replies to the Human mirror the Human's current language; identifiers, paths and commands stay verbatim.\n`;
+}
+
+// Human-approved reliability state is mutable beside communication language,
+// but it can select only one packaged instruction. Raw Jev output and stored
+// candidate text never enter a role prompt. Corrupt or unsupported state is an
+// absent optional overlay, so telemetry maintenance cannot block agent launch.
+function approvedToolImprovement(env: Environment) {
+  if (env.SLP_MANAGED_RUNTIME !== '1') return '';
+  const home = env.SLP_DAEMON_HOME;
+  if (typeof home !== 'string' || !isAbsolute(home)) return '';
+  const path = join(home, 'slp-runtime/state/tool-failure-improvements.json');
+  let bytes: Buffer;
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 256 * 1024) return '';
+    bytes = readFileSync(path);
+  } catch {
+    return '';
+  }
+  let state: unknown;
+  try { state = JSON.parse(bytes.toString('utf8')); }
+  catch { return ''; }
+  const template = activeToolImprovementTemplate(state);
+  if (template === null) return '';
+  return `Approved tool reliability improvement (Human-gated runtime overlay):\n` +
+    `- ${TOOL_IMPROVEMENT_RUNTIME_INSTRUCTIONS[template]}\n` +
+    `This overlay grants no new scope, authority, permission, retry budget, or acceptance claim; the current assignment and tool contract remain binding.\n`;
 }
 
 // The home-dependent helpers, each rendered with the explicit daemon home so
@@ -146,7 +174,8 @@ export function carrierBlock(kit: ReturnType<typeof spawnKit>, locators: ReturnT
     + lines.join('\n') + '\n';
 }
 
-// Freeze policy from the verified candidate; only managed language state is live.
+// Freeze policy from the verified candidate; only bounded, plugin-owned managed
+// state (language and Human-approved tool reliability) is live.
 // Entry and re-anchor share the same core, never independently summarized rules.
 export function roleDelivery(root: string, role: string, env: Environment = process.env, options: { carrier?: boolean } = {}) {
   env = { ...env };
@@ -177,8 +206,9 @@ export function roleDelivery(root: string, role: string, env: Environment = proc
   return {
     role, parts, orchestrates: orchestrates(role),
     entry: ({ explicitLanguageState = false } = {}) => entryPrefix + communicationLanguage(env, explicitLanguageState)
+      + approvedToolImprovement(env)
       + ROLE_PREFIX_TERMINAL + carrier,
-    anchor: () => core + recovery + communicationLanguage(env, true) + ROLE_PREFIX_TERMINAL,
+    anchor: () => core + recovery + communicationLanguage(env, true) + approvedToolImprovement(env) + ROLE_PREFIX_TERMINAL,
   };
 }
 
