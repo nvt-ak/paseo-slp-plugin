@@ -249,6 +249,41 @@ export type SupervisionGate =
   | { ok: true; provider: JevProviderValue; authorization?: string }
   | { ok: false; reason: string };
 
+export type ToolAnalysisGate =
+  | { ok: true; provider: JevProviderValue; authorization?: string }
+  | { ok: false; reason: string };
+
+/**
+ * On-demand tool analysis is authorized by the Human's Analyze button press,
+ * so it deliberately has no persistent capability toggle. The gate still
+ * requires an enabled Jev config and a valid private key. This state belongs
+ * to the plugin because it protects an outbound plugin RPC; the repo protocol
+ * and harness neither own Jev credentials nor service UI actions.
+ */
+export function resolveToolAnalysis(stableRoot: string): ToolAnalysisGate {
+  let read: { config: JevConfigValue | null; error: string | null };
+  try {
+    read = readConfig(stableRoot);
+  } catch {
+    return { ok: false, reason: "jev-config-unreadable" };
+  }
+  const { config, error } = read;
+  if (config === null) return { ok: false, reason: error !== null ? "jev-config-invalid" : "jev-unconfigured" };
+  if (config.enabled !== true) return { ok: false, reason: "jev-disabled" };
+  const transport = JEV_TRANSPORTS[config.provider.kind];
+  if (transport === undefined) return { ok: false, reason: "jev-provider-unsupported" };
+  const readKey = readJevKeyFile(stableRoot, config.provider.kind);
+  if (!readKey.ok && readKey.reason === "missing" && transport.keyRequired === false) {
+    return { ok: true, provider: config.provider };
+  }
+  if (!readKey.ok) {
+    if (readKey.reason === "permissions") return { ok: false, reason: "jev-key-permissions" };
+    return { ok: false, reason: readKey.stage === "stat" ? "jev-key-missing" : "jev-key-unreadable" };
+  }
+  if (!readKey.valid) return { ok: false, reason: "jev-key-invalid" };
+  return { ok: true, provider: config.provider, authorization: `Bearer ${readKey.key}` };
+}
+
 /** Fail-closed resolver for the supervision capability — config must exist,
  *  be enabled, hold capabilities.supervision === true, and carry a readable
  *  0600 key. Mirrors resolveJev(home, 'supervision') — allowShadow is NOT

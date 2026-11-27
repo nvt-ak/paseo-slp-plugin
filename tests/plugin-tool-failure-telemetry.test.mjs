@@ -13,6 +13,10 @@ import {
   requestFingerprint,
   safeToolName,
 } from '../plugin/server/tool-failure-telemetry.ts';
+import {
+  TOOL_FAILURE_IMPROVEMENTS_FILE,
+  createToolFailureImprovement,
+} from '../plugin/server/tool-failure-improvement.ts';
 
 const agent = (over = {}) => ({
   id: 'agent-secret-id', provider: 'slp-codex-peer', parentAgentId: 'lead-secret-id',
@@ -263,4 +267,82 @@ test('reports telemetry not recorded without treating it as corrupt', t => {
   mkdirSync(join(root, 'state'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(readToolFailureTelemetryView(root).status, 'not-recorded');
+});
+
+test('AI analysis receives bounded evidence and persists a human-gated improvement lifecycle', async t => {
+  const { root, telemetry } = fixture(t);
+  const failure = callId => shell(callId, 'failed', {
+    error: { message: 'Failed to create unified exec process: No such file or directory (os error 2)' },
+  });
+  telemetry.recordTurnEnd(turn('analysis-1', [failure('analysis-call-1')]));
+  telemetry.recordTurnEnd(turn('analysis-2', [failure('analysis-call-2')]));
+  telemetry.recordTurnEnd(turn('analysis-3', [failure('analysis-call-3')]));
+
+  writeFileSync(join(root, 'state', 'jev.json'), JSON.stringify({
+    schemaVersion: 1, enabled: true, capabilities: {},
+    provider: { kind: 'custom', baseUrl: 'http://localhost:1234', model: 'local-jev' },
+  }), { mode: 0o600 });
+  const choices = [
+    'verify-execution-prerequisites', 'correct-request-contract', 'refresh-durable-state',
+    'restore-capability-or-authority', 'stabilize-network-or-infrastructure',
+    'handle-command-outcome', 'insufficient-evidence',
+  ];
+  let outbound;
+  let nowTick = 0;
+  const improvement = createToolFailureImprovement({
+    now: () => new Date(1_800_000_100_000 + nowTick++ * 1000),
+    uuid: () => '11111111-1111-4111-8111-111111111111',
+    fetchImpl: async (_url, init) => {
+      outbound = JSON.parse(init.body);
+      return { ok: true, json: async () => ({
+        model: 'local-jev', answers: { improvement: {
+          type: 'choice', choice: 'verify-execution-prerequisites', confidence: 0.82,
+          probabilities: Object.fromEntries(choices.map((choice, index) => [choice, index === 0 ? 0.82 : 0.03])),
+        } },
+      }) };
+    },
+  });
+
+  const before = improvement.get(root);
+  assert.equal(before.eligibility.eligible, true);
+  assert.equal(before.eligibility.reason, 'repeated-unchanged');
+  const analyzed = await improvement.analyze(root, {
+    schemaVersion: 1, target: { hostId: 'host-a', daemonHome: '/private/home' },
+    expectedEvidenceUpdatedAt: readToolFailureTelemetryView(root).updatedAt,
+  });
+  assert.equal(analyzed.candidate.status, 'proposed');
+  assert.equal(analyzed.candidate.template, 'verify-execution-prerequisites');
+  assert.equal(analyzed.candidate.confidence, 0.82);
+  assert.equal(analyzed.candidate.repeatedUnchanged, 2);
+  assert.doesNotMatch(JSON.stringify(outbound), /TOP_SECRET_TOKEN|\/Users\/private|requestKey|callKey|agentKey|turnKey/);
+  assert.deepEqual(Object.keys(outbound.state).sort(), ['byCategory', 'byTool', 'gaps', 'recurringPatterns', 'updatedAt', 'windows']);
+
+  let candidate = analyzed.candidate;
+  for (const [action, status] of [['approve', 'approved'], ['mark-implemented', 'implemented'], ['mark-verified', 'verified']]) {
+    candidate = improvement.update(root, {
+      schemaVersion: 1, target: { hostId: 'host-a', daemonHome: '/private/home' },
+      candidateId: candidate.id, expectedUpdatedAt: candidate.updatedAt, action,
+    }).candidate;
+    assert.equal(candidate.status, status);
+  }
+  telemetry.recordTurnEnd(turn('analysis-new-evidence', [failure('analysis-call-4')]));
+  assert.equal(improvement.get(root).candidate.stale, true);
+
+  const bytes = readFileSync(join(root, TOOL_FAILURE_IMPROVEMENTS_FILE), 'utf8');
+  assert.doesNotMatch(bytes, /TOP_SECRET_TOKEN|\/Users\/private|agent-secret-id|turn-secret|call-secret/);
+  assert.equal(statSync(join(root, TOOL_FAILURE_IMPROVEMENTS_FILE)).mode & 0o777, 0o600);
+
+  const invalidAnalysis = createToolFailureImprovement({
+    now: () => new Date(1_800_000_200_000),
+    uuid: () => '22222222-2222-4222-8222-222222222222',
+    fetchImpl: async () => ({ ok: true, json: async () => ({
+      model: 'local-jev', answers: { improvement: { type: 'choice', choice: 'invent-policy', confidence: 1, probabilities: {} } },
+    }) }),
+  });
+  await assert.rejects(() => invalidAnalysis.analyze(root, {
+    schemaVersion: 1, target: { hostId: 'host-a', daemonHome: '/private/home' },
+    expectedEvidenceUpdatedAt: readToolFailureTelemetryView(root, new Date(1_800_000_200_000)).updatedAt,
+  }), /invalid structured answer/);
+  assert.equal(JSON.parse(readFileSync(join(root, TOOL_FAILURE_IMPROVEMENTS_FILE), 'utf8')).candidates.length, 1,
+    'invalid AI output never creates a candidate');
 });

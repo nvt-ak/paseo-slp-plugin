@@ -254,6 +254,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
     registrations.map(r => r.name).sort(),
     [
       'activate',
+      'analyze-tool-failures',
       'catalog',
       'deactivate',
       'disable-supervision-notifications',
@@ -267,6 +268,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'get-routing-observations',
       'get-supervision',
       'get-supervision-status',
+      'get-tool-failure-improvement',
       'get-tool-failure-telemetry',
       'get-workspace-workflow',
       'local-target',
@@ -283,6 +285,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'set-supervision',
       'status',
       'test-jev',
+      'update-tool-improvement',
     ],
   );
   for (const { handler } of registrations) {

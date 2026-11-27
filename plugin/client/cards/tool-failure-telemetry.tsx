@@ -1,9 +1,18 @@
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { GetToolFailureTelemetryRequest, GetToolFailureTelemetryResult } from "../../shared/tool-failure-telemetry.ts";
+import type {
+  AnalyzeToolFailuresRequest,
+  AnalyzeToolFailuresResult,
+  GetToolFailureImprovementRequest,
+  GetToolFailureImprovementResult,
+  UpdateToolImprovementRequest,
+  UpdateToolImprovementResult,
+} from "../../shared/tool-failure-improvement.ts";
 import type { TargetValue } from "../../shared/contracts.ts";
 import { useTargetSnapshot } from "../target-async.ts";
 import type { Colors } from "../ui-kit.tsx";
-import { Badge, Button, Card, KV, styles } from "../ui-kit.tsx";
+import { Badge, Button, Card, Collapse, KV, styles } from "../ui-kit.tsx";
 import { formatTimestamp, timestampAccessibilityLabel } from "../format-timestamp.ts";
 
 export function useToolFailureTelemetry({ target, targetKey, callGet }: {
@@ -20,6 +29,61 @@ export function useToolFailureTelemetry({ target, targetKey, callGet }: {
 }
 
 export type ToolFailureTelemetryCardState = ReturnType<typeof useToolFailureTelemetry>;
+
+export function useToolFailureImprovement({ target, targetKey, callGet, callAnalyze, callUpdate }: {
+  target: TargetValue | null;
+  targetKey: string | null;
+  callGet: (input: GetToolFailureImprovementRequest) => Promise<GetToolFailureImprovementResult>;
+  callAnalyze: (input: AnalyzeToolFailuresRequest) => Promise<AnalyzeToolFailuresResult>;
+  callUpdate: (input: UpdateToolImprovementRequest) => Promise<UpdateToolImprovementResult>;
+}) {
+  const snapshot = useTargetSnapshot(target, targetKey,
+    target => callGet({ schemaVersion: 1, target }), "tool-failure-improvement");
+  const generation = useRef(0);
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  useEffect(() => {
+    generation.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setActionError(null);
+  }, [targetKey]);
+  const run = async (action: () => Promise<unknown>) => {
+    if (!target || busyRef.current) return null;
+    const runGeneration = generation.current;
+    busyRef.current = true;
+    setBusy(true);
+    setActionError(null);
+    try {
+      await action();
+      if (runGeneration !== generation.current) return null;
+      return await snapshot.reload(target);
+    } catch (error) {
+      if (runGeneration === generation.current) setActionError(error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      if (runGeneration === generation.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
+  };
+  return {
+    data: snapshot.data,
+    error: snapshot.error,
+    loaded: snapshot.loaded,
+    busy,
+    actionError,
+    analyze: (expectedEvidenceUpdatedAt: string) => run(() => callAnalyze({
+      schemaVersion: 1, target: target!, expectedEvidenceUpdatedAt,
+    })),
+    update: (candidateId: string, expectedUpdatedAt: string, action: UpdateToolImprovementRequest["action"]) =>
+      run(() => callUpdate({ schemaVersion: 1, target: target!, candidateId, expectedUpdatedAt, action })),
+  };
+}
+
+export type ToolFailureImprovementCardState = ReturnType<typeof useToolFailureImprovement>;
 const label = (value: string) => value.replaceAll("-", " ");
 const gapLabel = (reason: string) => ({
   "unknown-boundary": "Turn boundary could not be verified",
@@ -54,11 +118,56 @@ const remediationLabel = (code: string) => ({
   "handle-exit-explicitly": "Handle the expected exit code explicitly; investigate unexpected non-zero exits.",
 }[code] ?? "Inspect the evidence and change the request before retrying.");
 
-export function ToolFailureTelemetryCard({ colors, telemetry, compact }: {
+const improvementCopy = (template: string) => ({
+  "verify-execution-prerequisites": {
+    assessment: "Execution prerequisites are the strongest supported cause.",
+    proposal: "Add a pre-call check for the working directory, target path, executable and required local prerequisites.",
+    verification: "Cover missing working directories, paths and executables with regression tests.",
+  },
+  "correct-request-contract": {
+    assessment: "Request construction or schema drift is the strongest supported cause.",
+    proposal: "Validate the current tool schema and construct a corrected request before dispatch.",
+    verification: "Add regression cases for rejected fields, schema drift and corrected arguments.",
+  },
+  "refresh-durable-state": {
+    assessment: "Stale route, record or revision state is the strongest supported cause.",
+    proposal: "Require a fresh bounded read before retrying state-dependent mutations.",
+    verification: "Test stale revision rejection followed by a guarded retry against fresh state.",
+  },
+  "restore-capability-or-authority": {
+    assessment: "Missing capability or authority is the strongest supported cause.",
+    proposal: "Gate the call on verified capability or explicit permission instead of retrying unchanged.",
+    verification: "Test unavailable capability and denied permission paths without fallback mutation.",
+  },
+  "stabilize-network-or-infrastructure": {
+    assessment: "Network or host readiness is the strongest supported cause.",
+    proposal: "Add a bounded readiness check and idempotent retry policy for the affected operation.",
+    verification: "Test timeout, network rejection and bounded recovery without retry loops.",
+  },
+  "handle-command-outcome": {
+    assessment: "Command exit semantics are the strongest supported cause.",
+    proposal: "Handle expected non-zero exits explicitly and investigate only unexpected outcomes.",
+    verification: "Test expected and unexpected exit codes as separate outcomes.",
+  },
+  "insufficient-evidence": {
+    assessment: "The bounded evidence does not support a durable change yet.",
+    proposal: "Keep collecting trustworthy observations; do not change policy from this snapshot.",
+    verification: "Re-run analysis only after the evidence threshold or coverage improves.",
+  },
+}[template] ?? {
+  assessment: "The structured assessment is unavailable.",
+  proposal: "Do not change policy until a valid candidate is available.",
+  verification: "Refresh the candidate and inspect the bounded evidence.",
+});
+
+export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compact }: {
   colors: Colors;
   telemetry: ToolFailureTelemetryCardState;
+  improvement: ToolFailureImprovementCardState;
   compact: boolean;
 }) {
+  const [recentOpen, setRecentOpen] = useState(false);
+  const [gapsOpen, setGapsOpen] = useState(false);
   const view = telemetry.data;
   const day = view?.status === "available" ? view.windows?.last24Hours : null;
   const status = !view ? null : view.status === "available" && view.totals && day
@@ -102,6 +211,7 @@ export function ToolFailureTelemetryCard({ colors, telemetry, compact }: {
         value={`${view.windows.last24Hours.repeatedUnchanged} unchanged failed request${view.windows.last24Hours.repeatedUnchanged === 1 ? "" : "s"} repeated · last 24h`} />
       <KV colors={colors} label="Updated" value={formatTimestamp(view.updatedAt)}
         valueAccessibilityLabel={view.updatedAt ? timestampAccessibilityLabel("Updated", view.updatedAt) : undefined} />
+      <ImprovementAnalysis colors={colors} telemetry={view} improvement={improvement} />
       {view.legacy ? <View style={[detail.notice, { borderColor: colors.statusWarning }]}>
         <Text style={[detail.gapTitle, { color: colors.foreground }]}>Legacy evidence kept separate</Text>
         <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>The earlier counter mixed failure meanings and inferred recovery from later same-tool success, so it is excluded from v2 reliability rates.</Text>
@@ -127,8 +237,10 @@ export function ToolFailureTelemetryCard({ colors, telemetry, compact }: {
           <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{remediationLabel(row.remediation)}</Text>
         </View>)}
       </View> : null}
-      {view.recent.length > 0 ? <View style={{ gap: 8 }}>
-        <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Recent non-success outcomes</Text>
+      {view.recent.length > 0 ? <Collapse colors={colors} appearance="inline"
+        title="Recent non-success outcomes"
+        subtitle={`${view.recent.length} recent outcome${view.recent.length === 1 ? "" : "s"}${view.omitted.recent > 0 ? ` · ${view.omitted.recent} older omitted` : ""}`}
+        open={recentOpen} onToggle={setRecentOpen}>
         <ScrollView accessibilityLabel="Recent non-success outcomes"
           style={[detail.recentList, compact && detail.recentListCompact]}
           contentContainerStyle={detail.recentListContent}
@@ -148,9 +260,11 @@ export function ToolFailureTelemetryCard({ colors, telemetry, compact }: {
           </View>)}
           {view.omitted.recent > 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>+{view.omitted.recent} older outcomes omitted.</Text> : null}
         </ScrollView>
-      </View> : null}
-      {view.gaps.length > 0 ? <View style={{ gap: 8 }}>
-        <Text style={[detail.sectionLabel, { color: colors.foreground }]}>Coverage gaps</Text>
+      </Collapse> : null}
+      {view.gaps.length > 0 ? <Collapse colors={colors} appearance="inline"
+        title="Coverage gaps"
+        subtitle={`${view.gaps.length} recent gap${view.gaps.length === 1 ? "" : "s"}${view.omitted.gaps > 0 ? ` · ${view.omitted.gaps} older omitted` : ""}`}
+        open={gapsOpen} onToggle={setGapsOpen}>
         {view.gaps.map((row, index) => <View key={`${row.observedAt}:${index}`} style={[detail.evidenceRow, { borderTopColor: colors.border }]}>
           <Text style={[detail.gapTitle, { color: colors.foreground }]}>{gapLabel(row.reason)}</Text>
           <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Coverage reason: {label(row.reason)}</Text>
@@ -159,11 +273,61 @@ export function ToolFailureTelemetryCard({ colors, telemetry, compact }: {
             valueAccessibilityLabel={timestampAccessibilityLabel("Observed", row.observedAt)} />
         </View>)}
         {view.omitted.gaps > 0 ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>+{view.omitted.gaps} older gaps omitted.</Text> : null}
-      </View> : null}
+      </Collapse> : null}
       {view.totals.infrastructureFailures === 0 && view.totals.evidenceGaps === 0 && view.totals.unclassified === 0
         ? <Text style={[styles.mutedSmall, { color: colors.statusSuccess }]}>No infrastructure failures or evidence gaps have been recorded in v2 evidence.</Text> : null}
     </> : null}
   </Card>;
+}
+
+function ImprovementAnalysis({ colors, telemetry, improvement }: {
+  colors: Colors;
+  telemetry: GetToolFailureTelemetryResult;
+  improvement: ToolFailureImprovementCardState;
+}) {
+  const view = improvement.data;
+  const candidate = view?.candidate ?? null;
+  const copy = candidate ? improvementCopy(candidate.template) : null;
+  const act = (action: UpdateToolImprovementRequest["action"]) => {
+    if (candidate) void improvement.update(candidate.id, candidate.updatedAt, action);
+  };
+  return <View style={{ gap: 8 }}>
+    <View style={detail.sectionHeader}>
+      <Text style={[detail.sectionLabel, { color: colors.foreground }]}>AI improvement analysis</Text>
+      {candidate ? <Badge colors={colors} label={candidate.stale ? "Stale" : label(candidate.status)}
+        tone={candidate.stale ? "draft" : candidate.status === "verified" ? "good"
+          : candidate.status === "ineffective" || candidate.status === "dismissed" ? "neutral" : "managed"} /> : null}
+    </View>
+    <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Jev receives only bounded, sanitized counters and safe categories. It selects a structured improvement template; it cannot edit policy or source code.</Text>
+    {improvement.error ? <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>Improvement state unavailable. Refresh the Manager surface to retry.</Text> : null}
+    {improvement.actionError ? <Text selectable style={[styles.mutedSmall, { color: colors.statusDanger }]}>{improvement.actionError}</Text> : null}
+    {view ? <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{view.eligibility.detail}</Text> : null}
+    {candidate && copy ? <View style={[detail.analysisResult, { borderColor: colors.border }]}>
+      <KV colors={colors} label="Assessment" value={copy.assessment} />
+      <KV colors={colors} label="Confidence" value={`${Math.round(candidate.confidence * 100)}%`} />
+      <KV colors={colors} label="Proposed durable improvement" value={copy.proposal} />
+      <KV colors={colors} label="Required verification" value={copy.verification} />
+      <KV colors={colors} label="Evidence" value={`${candidate.occurrences} matching recent outcomes · ${candidate.repeatedUnchanged} unchanged repeats · ${candidate.evidenceGaps} gaps`} />
+    </View> : null}
+    <View style={styles.chipRow}>
+      {view?.eligibility.eligible && telemetry.updatedAt ? <Button colors={colors}
+        label={candidate ? "Analyze latest evidence" : "Analyze failure patterns"}
+        disabled={improvement.busy} onPress={() => { void improvement.analyze(telemetry.updatedAt!); }} /> : null}
+      {candidate?.status === "proposed" ? <>
+        <Button colors={colors} label="Approve for implementation" disabled={improvement.busy || candidate.stale}
+          onPress={() => act("approve")} />
+        <Button colors={colors} label="Dismiss" disabled={improvement.busy} onPress={() => act("dismiss")} />
+      </> : null}
+      {candidate?.status === "approved" ? <Button colors={colors} label="Mark implemented"
+        disabled={improvement.busy || candidate.stale} onPress={() => act("mark-implemented")} /> : null}
+      {candidate?.status === "implemented" ? <>
+        <Button colors={colors} label="Mark verified" disabled={improvement.busy || candidate.stale}
+          onPress={() => act("mark-verified")} />
+        <Button colors={colors} label="Mark ineffective" disabled={improvement.busy}
+          onPress={() => act("mark-ineffective")} />
+      </> : null}
+    </View>
+  </View>;
 }
 
 function Readout({ colors, value, label: text, danger, warning }: {
@@ -178,6 +342,7 @@ function Readout({ colors, value, label: text, danger, warning }: {
 
 const detail = StyleSheet.create({
   headerActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  sectionHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
   readout: { borderWidth: 1, flexDirection: "row", flexWrap: "wrap" },
   readoutItem: { flexGrow: 1, flexBasis: 150, minWidth: 0, padding: 14, gap: 3 },
   readoutValue: { fontSize: 23, lineHeight: 28, fontWeight: "700" },
@@ -187,5 +352,6 @@ const detail = StyleSheet.create({
   recentListCompact: { maxHeight: 320 },
   recentListContent: { gap: 8, paddingRight: 6 },
   notice: { borderWidth: 1, padding: 12, gap: 6 },
+  analysisResult: { borderWidth: 1, padding: 12, gap: 8 },
   gapTitle: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
 });

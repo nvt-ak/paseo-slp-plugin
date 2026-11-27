@@ -22,6 +22,7 @@ import {
 import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, getRoutingObservations, setJev, setJevKey, testJev, getPeerPool, setPeerPool, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "../shared/contracts.ts";
 import { getSupervision, setSupervision } from "../shared/supervision.ts";
 import { getToolFailureTelemetry } from "../shared/tool-failure-telemetry.ts";
+import { analyzeToolFailures, getToolFailureImprovement, updateToolImprovement } from "../shared/tool-failure-improvement.ts";
 import { FAMILY_IDS, FAMILY_LABEL, FAMILY_PICKER_ORDER } from "../shared/runtime/families.ts";
 import type { RoleName } from "../shared/runtime/families.ts";
 import { PEER_SEAT_ARCHETYPES } from "../shared/archetypes.ts";
@@ -95,7 +96,7 @@ import { useRoutingObservability, RoutingObservabilityCard } from "./cards/routi
 import { useOmniRouteCard, OmniRouteCard } from "./cards/omniroute.tsx";
 import { usePeerPoolCard, PeerPoolCard } from "./cards/peer-pool.tsx";
 import { useSupervisionCard, SupervisionCard } from "./cards/supervision.tsx";
-import { useToolFailureTelemetry, ToolFailureTelemetryCard } from "./cards/tool-failure-telemetry.tsx";
+import { useToolFailureImprovement, useToolFailureTelemetry, ToolFailureTelemetryCard } from "./cards/tool-failure-telemetry.tsx";
 import { WorktreesCard } from "./cards/worktrees.tsx";
 
 // Family knowledge derives from the shared registry (shared/runtime/families.ts):
@@ -165,6 +166,9 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   const callGetSupervision = useRpc(getSupervision);
   const callSetSupervision = useRpc(setSupervision);
   const callGetToolFailureTelemetry = useRpc(getToolFailureTelemetry);
+  const callGetToolFailureImprovement = useRpc(getToolFailureImprovement);
+  const callAnalyzeToolFailures = useRpc(analyzeToolFailures);
+  const callUpdateToolImprovement = useRpc(updateToolImprovement);
 
   const [detectedHome, setDetectedHome] = useState<string | null>(() => readDisplaySnapshot<string>(`home:${host.id}`));
   const [homeOverride, setHomeOverride] = useState("");
@@ -365,6 +369,13 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   });
   const routingActivity = useRoutingObservability({ target, targetKey: key, callGet: callGetRoutingObservations });
   const toolFailureTelemetry = useToolFailureTelemetry({ target, targetKey: key, callGet: callGetToolFailureTelemetry });
+  const toolFailureImprovement = useToolFailureImprovement({
+    target,
+    targetKey: key,
+    callGet: callGetToolFailureImprovement,
+    callAnalyze: callAnalyzeToolFailures,
+    callUpdate: callUpdateToolImprovement,
+  });
 
   const omniRoute = useOmniRouteCard({
     target,
@@ -796,7 +807,8 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
         </Card></>
       ) : null}
 
-      {target ? <ToolFailureTelemetryCard colors={colors} telemetry={toolFailureTelemetry} compact={compact} /> : null}
+      {target ? <ToolFailureTelemetryCard colors={colors} telemetry={toolFailureTelemetry}
+        improvement={toolFailureImprovement} compact={compact} /> : null}
       </View>
 
       <View style={[styles.pageStack, sectionShown("worktrees")]}>

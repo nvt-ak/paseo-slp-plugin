@@ -35,6 +35,8 @@ import { createRoutingObservability } from "./server/routing-observability.ts";
 import { createToolFailureTelemetry } from "./server/tool-failure-telemetry.ts";
 import { readToolFailureTelemetryView } from "./server/tool-failure-telemetry.ts";
 import { getToolFailureTelemetry } from "./shared/tool-failure-telemetry.ts";
+import { analyzeToolFailures, getToolFailureImprovement, updateToolImprovement } from "./shared/tool-failure-improvement.ts";
+import { createToolFailureImprovement } from "./server/tool-failure-improvement.ts";
 import { getWorkspaceWorkflow } from "./shared/workflow-view.ts";
 import { readWorkspaceWorkflow } from "./server/workflow-view.ts";
 import type { TaskHostApi } from "./server/desk-task-execution-host.ts";
@@ -91,6 +93,7 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   // Jev (OpenRouter Decisions) — per-daemon config/key under slp-runtime/state;
   // test-jev is the only handler that touches the network (explicit action).
   const jev = createJev();
+  const toolFailureImprovement = createToolFailureImprovement();
   const routingObservability = createRoutingObservability();
   server.handle(getJev, input => jev.getJev(input));
   server.handle(getRoutingObservations, input => {
@@ -100,6 +103,18 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   server.handle(getToolFailureTelemetry, input => {
     const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
     return readToolFailureTelemetryView(home.stableRoot);
+  });
+  server.handle(getToolFailureImprovement, input => {
+    const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
+    return toolFailureImprovement.get(home.stableRoot);
+  });
+  server.handle(analyzeToolFailures, input => {
+    const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
+    return toolFailureImprovement.analyze(home.stableRoot, input);
+  });
+  server.handle(updateToolImprovement, input => {
+    const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
+    return toolFailureImprovement.update(home.stableRoot, input);
   });
   server.handle(setJev, input => jev.setJev(input));
   server.handle(setJevKey, input => jev.setJevKey(input));

@@ -244,6 +244,10 @@ It separates infrastructure failures, tool rejections, command non-zero exits an
 commands, tool inputs/outputs, paths, error text, titles or host identifiers.
 The SLP screen exposes the bounded aggregate in Overview → Tool reliability, with an explicit
 Refresh action, recurring unchanged-request guidance and distinct not-recorded, invalid-state and read-error states.
+When bounded failure evidence reaches its threshold, the same card can make an
+explicit Jev analysis call using sanitized aggregates only. The resulting
+improvement candidate remains human-gated through approval, implementation and
+verification states; no button automatically edits policy or source code.
 
 ## Optional capabilities
 
@@ -257,8 +261,9 @@ quota fallback belongs to the selected Peer pool, including a repo-pinned pool.
 | [Jev-assisted routing](docs/operations.md#jev-assisted-routing-optional)    | A calibrated routing receipt from Jev (TypeSafe System One): shadow mode records it, armed mode binds it |
 | [Communication supervision](docs/operations.md#communication-supervision-optional) | Assesses captured Peer handbacks and Lead handling for configured Leads; records findings and optionally alerts a Supervisor |
 
-Jev-powered routing and supervision send the configured inputs or captured communications to
-your chosen Jev service. Review that service and its costs before enabling them.
+Jev-powered routing, supervision and explicit tool-failure analysis send their
+documented bounded inputs to your chosen Jev service. Review that service and
+its costs before enabling or invoking them.
 
 ## Updating and removal
 

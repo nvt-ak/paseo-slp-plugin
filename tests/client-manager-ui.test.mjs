@@ -9,6 +9,9 @@ const A = 'a'.repeat(64), B = 'b'.repeat(64);
 const emptyToolTelemetry = { schemaVersion: 2, status: 'not-recorded', startedAt: null, updatedAt: null,
   totals: null, windows: null, legacy: null, byCategory: [], byTool: [], byProvider: [], recent: [], gaps: [],
   recurringPatterns: [], omitted: { recent: 0, gaps: 0 }, reason: 'not-recorded' };
+const emptyToolImprovement = { schemaVersion: 1,
+  eligibility: { eligible: false, reason: 'telemetry-unavailable', detail: 'A valid v2 telemetry snapshot is required before AI analysis.' },
+  candidate: null };
 const zeroToolCounters = { turnsObserved: 0, totalCalls: 0, infrastructureFailures: 0, toolRejections: 0,
   commandNonzero: 0, exactRecoveries: 0, laterSuccessHints: 0, repeatedUnchanged: 0, evidenceGaps: 0, unclassified: 0 };
 export const colors = Object.fromEntries(['foreground', 'foregroundMuted', 'statusDanger', 'statusWarning', 'statusSuccess',
@@ -160,6 +163,7 @@ test('Manager starts at Overview, exposes conflicts, keeps drafts across section
       case 'get-jev': return { jev: { configured: false, enabled: false, capabilities: { routing: false, supervision: false }, provider: null, sha256: null, error: null } };
       case 'get-supervision': return { schemaVersion: 2, config: null, sha256: null, migration: null, observations: [], gates: {}, diagnostics: { droppedEvents: 0, reasons: [] }, unverified: [], error: null };
       case 'get-tool-failure-telemetry': return emptyToolTelemetry;
+      case 'get-tool-failure-improvement': return emptyToolImprovement;
       case 'catalog': return { models: [], modes: [], features: [], error: 'fixture catalog unavailable' };
       default: throw new Error(`Unexpected RPC ${contract.name}`);
     }
@@ -192,6 +196,7 @@ async function managerRig(t, extra = {}, adapters = {}, tree = false) {
     if (contract.name === 'get-jev') return Promise.resolve({ jev: null });
     if (contract.name === 'get-supervision') return Promise.resolve({ config: null, observations: [], unverified: [], diagnostics: { droppedEvents: 0, reasons: [] } });
     if (contract.name === 'get-tool-failure-telemetry') return Promise.resolve(emptyToolTelemetry);
+    if (contract.name === 'get-tool-failure-improvement') return Promise.resolve(emptyToolImprovement);
     if (contract.name === 'catalog') return Promise.resolve({ models: [], modes: [], features: [], error: null });
     throw new Error(`Unapproved fixture call ${contract.name}`);
   } };
@@ -244,7 +249,7 @@ test('Overview shows bounded tool reliability classes, windows and evidence gaps
     omitted: { recent: 0, gaps: 0 }, reason: null };
   const rig = await managerRig(t, {}, { 'get-tool-failure-telemetry': async () => telemetry }, true);
   await act(async () => rig.reads.calls[0].resolve(runtime()));
-  const text = JSON.stringify(rig.renderer.toJSON());
+  let text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Running\. Infrastructure failures observed\./);
   assert.match(text, /Evidence weight/);
   assert.match(text, /Needs attention/);
@@ -259,14 +264,27 @@ test('Overview shows bounded tool reliability classes, windows and evidence gaps
   assert.match(text, /Verify the working directory/);
   assert.match(text, /Failed requests were repeated unchanged/);
   assert.match(text, /process spawn enoent/);
-  assert.match(text, /unknown boundary/);
-  assert.match(text, /Turn boundary could not be verified/);
+  assert.doesNotMatch(text, /Turn boundary could not be verified/);
   assert.doesNotMatch(text, /callKey|agentKey|turnKey|signature/);
-  const displayed = rig.renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children);
+  let displayed = rig.renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children);
   assert.ok(displayed.includes(rig.mod.formatTimestamp(telemetry.updatedAt)));
-  assert.ok(displayed.includes(rig.mod.formatTimestamp(telemetry.recent[0].observedAt)));
+  assert.ok(!displayed.includes(rig.mod.formatTimestamp(telemetry.recent[0].observedAt)));
   assert.ok(!displayed.includes(telemetry.updatedAt));
   assert.ok(!displayed.includes(telemetry.recent[0].observedAt));
+  const recentDisclosure = rig.renderer.root.findAll(node => node.type.name === 'Collapse'
+    && node.props.title === 'Recent non-success outcomes')[0];
+  const gapsDisclosure = rig.renderer.root.findAll(node => node.type.name === 'Collapse'
+    && node.props.title === 'Coverage gaps')[0];
+  assert.equal(recentDisclosure.props.open, false);
+  assert.equal(gapsDisclosure.props.open, false);
+  assert.match(recentDisclosure.props.subtitle, /1 recent outcome/);
+  assert.match(gapsDisclosure.props.subtitle, /1 recent gap/);
+  await act(async () => recentDisclosure.props.onToggle(true));
+  await act(async () => gapsDisclosure.props.onToggle(true));
+  text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Turn boundary could not be verified/);
+  displayed = rig.renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children);
+  assert.ok(displayed.includes(rig.mod.formatTimestamp(telemetry.recent[0].observedAt)));
   const recentOutcomes = rig.renderer.root.findByProps({ accessibilityLabel: 'Recent non-success outcomes' });
   assert.equal(recentOutcomes.type.displayName, 'ScrollView');
   assert.equal(recentOutcomes.props.nestedScrollEnabled, true);
@@ -296,6 +314,51 @@ test('Overview never claims verified evidence while tool telemetry is still load
   text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Running\. Binding needs attention\./);
   assert.doesNotMatch(text, /Running\. Evidence verified\./);
+});
+
+test('AI tool analysis exposes a structured candidate and human-gated lifecycle', async t => {
+  const telemetry = {
+    ...emptyToolTelemetry, status: 'available', reason: null,
+    startedAt: '2026-11-27T00:00:00.000Z', updatedAt: '2026-11-27T01:00:00.000Z',
+    totals: { ...zeroToolCounters, turnsObserved: 20, totalCalls: 20, infrastructureFailures: 3, repeatedUnchanged: 2 },
+    windows: {
+      last24Hours: { ...zeroToolCounters, turnsObserved: 20, totalCalls: 20, infrastructureFailures: 3,
+        repeatedUnchanged: 2, from: '2026-11-26T01:00:00.000Z', to: '2026-11-27T01:00:00.000Z' },
+      last7Days: { ...zeroToolCounters, turnsObserved: 20, totalCalls: 20, infrastructureFailures: 3,
+        repeatedUnchanged: 2, from: '2026-11-20T01:00:00.000Z', to: '2026-11-27T01:00:00.000Z' },
+    },
+  };
+  let candidate = null;
+  let revision = 0;
+  const view = () => ({ schemaVersion: 1,
+    eligibility: { eligible: true, reason: 'repeated-unchanged', detail: '2 unchanged failed requests repeated in the last 24 hours.' },
+    candidate });
+  const makeCandidate = status => ({
+    id: '11111111-1111-4111-8111-111111111111',
+    createdAt: '2026-11-27T01:00:01.000Z', updatedAt: `2026-11-27T01:00:0${++revision}.000Z`,
+    status, stale: false, template: 'verify-execution-prerequisites', confidence: 0.82,
+    tool: 'shell', category: 'process-spawn-enoent', occurrences: 3, repeatedUnchanged: 2, evidenceGaps: 0,
+  });
+  const rig = await managerRig(t, {}, {
+    'get-tool-failure-telemetry': async () => telemetry,
+    'get-tool-failure-improvement': async () => view(),
+    'analyze-tool-failures': async () => ({ schemaVersion: 1, candidate: candidate = makeCandidate('proposed') }),
+    'update-tool-improvement': async input => ({ schemaVersion: 1,
+      candidate: candidate = makeCandidate(input.action === 'approve' ? 'approved' : 'dismissed') }),
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  let text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Analyze failure patterns/);
+  const card = rig.renderer.root.findAll(node => node.type.name === 'ToolFailureTelemetryCard')[0];
+  await act(async () => card.props.improvement.analyze(telemetry.updatedAt));
+  text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Execution prerequisites are the strongest supported cause/);
+  assert.match(text, /Approve for implementation/);
+  assert.match(text, /82%/);
+  await act(async () => card.props.improvement.update(candidate.id, candidate.updatedAt, 'approve'));
+  text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Mark implemented/);
+  assert.doesNotMatch(text, /Approve for implementation/);
 });
 
 test('Runtime details keeps secondary evidence collapsed and formats operation times', async t => {
@@ -803,6 +866,7 @@ test('all manager sections and binding retain completed reads on reopen while fr
     'get-routing-observations': { schemaVersion: 1, scope: 'current-plugin-process', processStartedAt: '2026-09-18T00:00:00Z', observations: [] },
     'get-supervision': { schemaVersion: 2, config: null, sha256: A, observations: [], gates: {}, unverified: [], migration: null, diagnostics: { droppedEvents: 0, reasons: [] }, error: null }, catalog: metadata,
     'get-tool-failure-telemetry': emptyToolTelemetry,
+    'get-tool-failure-improvement': emptyToolImprovement,
   };
   mod.paseoState.current = { agents: { list: async () => ({ entries: [] }) }, rpc: (contract, input) => {
     if (!(contract.name in reads)) { mutations.push(contract.name); throw Error('Unexpected mutation'); }

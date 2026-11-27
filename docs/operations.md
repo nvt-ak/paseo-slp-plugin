@@ -1011,6 +1011,27 @@ schema or verifying a path. It does not block tool execution, rewrite prompts,
 or edit role policy automatically. Turning a recurring pattern into durable
 policy remains a reviewed code change with regression evidence.
 
+When the rolling evidence reaches a bounded threshold — at least two unchanged
+repeats, a recurring pattern count of three, or an infrastructure-failure rate
+of at least ten percent across twenty calls — the Manager offers **Analyze
+failure patterns**. This is an explicit, billable Jev request. It sends only the
+bounded projection's counters, safe tool/category labels, recurring patterns and
+gap reasons; it never sends raw commands, requests, outputs, paths, identifiers
+or correlation hashes. Jev must select one durable-improvement template from a
+closed allowlist and return calibrated choice probabilities. A malformed answer,
+model-pin mismatch, stale telemetry revision or unavailable Jev configuration
+fails closed without creating a candidate.
+
+Candidates are stored atomically in the plugin-owned private file
+`<daemonHome>/slp-runtime/state/tool-failure-improvements.json`, capped at the
+twenty most recent candidates. This plugin state is required because the
+Manager owns the explicit analysis/approval interaction and the Jev credential;
+the repository protocol and harness own neither. Each candidate binds to a hash
+of the sanitized telemetry snapshot and becomes **Stale** when evidence changes.
+The Human controls the lifecycle: Proposed → Approved → Implemented → Verified
+or Ineffective, with Dismissed available from Proposed. These buttons record a
+decision only; they never edit repository source, role policy or prompts.
+
 ### Desk bridge availability
 
 The `slp_desk` stdio MCP stays alive across plugin reloads and socket outages
