@@ -808,7 +808,8 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
       ) : null}
 
       {target ? <ToolFailureTelemetryCard colors={colors} telemetry={toolFailureTelemetry}
-        improvement={toolFailureImprovement} compact={compact} runtimeGuidanceReady={bindingMatches} /> : null}
+        improvement={toolFailureImprovement} compact={compact} runtimeGuidanceReady={bindingMatches}
+        leadProfile={statusView?.managedProfiles.find(profile => profile.id === "slp-lead") ?? null} /> : null}
       </View>
 
       <View style={[styles.pageStack, sectionShown("worktrees")]}>

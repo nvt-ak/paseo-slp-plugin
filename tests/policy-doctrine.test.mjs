@@ -252,10 +252,16 @@ test('monitoring stays event-first with bounded owned wakes and no guessed clean
   pins('src/common.md', /When only armed events remain and no local action is useful, end the turn with text/);
 });
 
-test('Supervisor decision relays suppress acknowledgment finish wakes and preserve material wakes', () => {
+test('one-way reports suppress reciprocal finish wakes and preserve delegated work notifications', () => {
+  pins('src/common.md',
+    /Reports\/relays use send_agent_prompt with notifyOnFinish=false/,
+    /Never ACK unchanged notifications/);
   pins(monitoring,
-    /Use notifyOnFinish=true on create\/follow-up except Supervisor relays of rulings\/decisions to Lead: send_agent_prompt with notifyOnFinish=false avoids acknowledgment wakes;/,
-    /Lead-level pushes \(BLOCKED, handback, milestones\), bounded heartbeat and Human wakes remain\./);
+    /Use notifyOnFinish=true only for delegated work whose completion you need/,
+    /Reports, handbacks, dependency requests and decision relays use send_agent_prompt with notifyOnFinish=false/,
+    /omission can subscribe you to your parent/,
+    /Unchanged finish notifications need no repeated reminder or agent prompt/,
+    /Human instructions, actionable reports, bounded heartbeat and permission\/error wakes remain operative/);
   assert.doesNotMatch(read(monitoring), /Use notifyOnFinish=true on create\/follow-up\./);
   // The relay exception must fit the file's preceding whitespace-word budget.
   assert.ok(raw(monitoring).trim().split(/\s+/u).length <= 910);
@@ -271,7 +277,8 @@ test('Lead pushes Lead-level state; Supervisor checks objective continuity on ev
     /Take stalls\/waits within your authority to Human with options/,
     /arm a bounded Lead-level heartbeat under monitoring.md/);
   pins(monitoring, /no material delta and a live objective need no intervention/,
-    /Peers report material decisions.*to Lead, bounded with evidence and attention needed; Lead reports to Supervisor under its role/);
+    /Peer→Lead and assigned Lead→Supervisor use pinned routes/,
+    /Report material decisions, assumptions, ambiguity, blockers, failures and stable candidates with evidence and attention needed/);
   pins(protocol, /arms one Lead-level fallback heartbeat.*intermediate reports keep it, and it is deleted at Lead handback, Human stop or reassignment/);
 });
 

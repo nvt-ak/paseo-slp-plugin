@@ -47,8 +47,9 @@ parent pins a report route without asserting parentage. With no agent
 recipient, report to the sender; an implied but unidentified recipient is a
 gap. Use evidence, never a guessed recipient or parent.
 
-Use notifications first and inspect material evidence; avoid repeated status
-polls. Events and heartbeat wakes give attention, not authority or proof.
+Prefer notifications; inspect evidence, avoid polling. Reports/relays use
+send_agent_prompt with notifyOnFinish=false. Never ACK unchanged notifications.
+Events/heartbeats grant attention, not authority/proof.
 Handle tool-call errors by class, and never repeat an unchanged failed request
 without new evidence. For schema or validation rejection, refresh the exposed
 schema and correct the request once. For permission rejection, obtain the

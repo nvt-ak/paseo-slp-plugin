@@ -9,11 +9,13 @@ import type {
   UpdateToolImprovementRequest,
   UpdateToolImprovementResult,
 } from "../../shared/tool-failure-improvement.ts";
-import type { TargetValue } from "../../shared/contracts.ts";
+import type { StatusResult, TargetValue } from "../../shared/contracts.ts";
+import { TOOL_IMPROVEMENT_RUNTIME_INSTRUCTIONS } from "../../shared/runtime/tool-improvement.ts";
 import { useTargetSnapshot } from "../target-async.ts";
 import type { Colors } from "../ui-kit.tsx";
 import { Badge, Button, Card, Collapse, KV, styles } from "../ui-kit.tsx";
 import { formatTimestamp, timestampAccessibilityLabel } from "../format-timestamp.ts";
+import { SourceImprovementInvestigation } from "./source-improvement-proposal.tsx";
 
 export function useToolFailureTelemetry({ target, targetKey, callGet }: {
   target: TargetValue | null;
@@ -168,12 +170,13 @@ const improvementCopy = (template: string) => ({
   verification: "Refresh the candidate and inspect the bounded evidence.",
 });
 
-export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compact, runtimeGuidanceReady }: {
+export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compact, runtimeGuidanceReady, leadProfile }: {
   colors: Colors;
   telemetry: ToolFailureTelemetryCardState;
   improvement: ToolFailureImprovementCardState;
   compact: boolean;
   runtimeGuidanceReady: boolean;
+  leadProfile: StatusResult["managedProfiles"][number] | null;
 }) {
   const [recentOpen, setRecentOpen] = useState(false);
   const [gapsOpen, setGapsOpen] = useState(false);
@@ -221,7 +224,7 @@ export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compa
       <KV colors={colors} label="Updated" value={formatTimestamp(view.updatedAt)}
         valueAccessibilityLabel={view.updatedAt ? timestampAccessibilityLabel("Updated", view.updatedAt) : undefined} />
       <ImprovementAnalysis colors={colors} telemetry={view} improvement={improvement}
-        runtimeGuidanceReady={runtimeGuidanceReady} />
+        runtimeGuidanceReady={runtimeGuidanceReady} leadProfile={leadProfile} />
       {view.legacy ? <View style={[detail.notice, { borderColor: colors.statusWarning }]}>
         <Text style={[detail.gapTitle, { color: colors.foreground }]}>Legacy evidence kept separate</Text>
         <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>The earlier counter mixed failure meanings and inferred recovery from later same-tool success, so it is excluded from v2 reliability rates.</Text>
@@ -290,15 +293,17 @@ export function ToolFailureTelemetryCard({ colors, telemetry, improvement, compa
   </Card>;
 }
 
-function ImprovementAnalysis({ colors, telemetry, improvement, runtimeGuidanceReady }: {
+function ImprovementAnalysis({ colors, telemetry, improvement, runtimeGuidanceReady, leadProfile }: {
   colors: Colors;
   telemetry: GetToolFailureTelemetryResult;
   improvement: ToolFailureImprovementCardState;
   runtimeGuidanceReady: boolean;
+  leadProfile: StatusResult["managedProfiles"][number] | null;
 }) {
   const view = improvement.data;
   const candidate = view?.candidate ?? null;
   const copy = candidate ? improvementCopy(candidate.template) : null;
+  const runtimeInstruction = candidate ? TOOL_IMPROVEMENT_RUNTIME_INSTRUCTIONS[candidate.template] : null;
   const act = (action: UpdateToolImprovementRequest["action"]) => {
     if (candidate) void improvement.update(candidate.id, candidate.updatedAt, action);
   };
@@ -332,16 +337,34 @@ function ImprovementAnalysis({ colors, telemetry, improvement, runtimeGuidanceRe
     {candidate && copy ? <View style={[detail.analysisResult, { borderColor: colors.border }]}>
       <KV colors={colors} label="Assessment" value={copy.assessment} />
       <KV colors={colors} label="Confidence" value={`${Math.round(candidate.confidence * 100)}%`} />
-      <KV colors={colors} label="Proposed durable improvement" value={copy.proposal} />
+      <KV colors={colors} label="Runtime guidance proposal" value={copy.proposal} />
       <KV colors={colors} label="Required verification" value={copy.verification} />
       <KV colors={colors} label="Evidence" value={`${candidate.occurrences} matching recent outcomes · ${candidate.repeatedUnchanged} unchanged repeats · ${candidate.evidenceGaps} gaps`} />
+      {runtimeInstruction ? <View accessibilityLabel="Approval preview"
+        style={[detail.approvalPreview, { borderTopColor: colors.border }]}>
+        <View style={detail.sectionHeader}>
+          <Text style={[detail.gapTitle, { color: colors.foreground }]}>Approval preview</Text>
+          <Badge colors={colors} label={runtimeGuidanceReady ? "Ready to activate" : "Runtime update required"}
+            tone={runtimeGuidanceReady ? "good" : "draft"} />
+        </View>
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>This is the exact packaged guidance approval will activate:</Text>
+        <Text selectable style={[detail.guidanceText, { color: colors.foreground, backgroundColor: colors.surface2 }]}>{runtimeInstruction}</Text>
+        <KV colors={colors} label="Improvement type" value="Runtime role guidance" />
+        <KV colors={colors} label="Repository files changed" value="None" />
+        <KV colors={colors} label="MCP server or schema changed" value="No" />
+        <KV colors={colors} label="Persistent state" value="slp-runtime/state/tool-failure-improvements.json under the selected daemon home" />
+        <KV colors={colors} label="Delivery" value="ACP managed sessions refresh on the next prompt. Other managed transports receive it when a new agent role is rendered." />
+        <KV colors={colors} label="Safety boundary" value="Grants no new scope, authority, permission, retry budget or acceptance claim." />
+      </View> : null}
+      {runtimeInstruction ? <SourceImprovementInvestigation colors={colors} candidate={candidate}
+        runtimeInstruction={runtimeInstruction} leadProfile={leadProfile} /> : null}
     </View> : null}
     <View style={styles.chipRow}>
       {view?.eligibility.eligible && telemetry.updatedAt ? <Button colors={colors}
         label={candidate ? "Analyze latest evidence" : "Analyze failure patterns"}
         disabled={improvement.busy} onPress={() => { void improvement.analyze(telemetry.updatedAt!); }} /> : null}
       {candidate?.status === "proposed" ? <>
-        <Button colors={colors} label="Approve & activate improvement"
+        <Button colors={colors} label="Approve runtime guidance"
           disabled={improvement.busy || candidate.stale || !runtimeGuidanceReady}
           onPress={() => act("approve")} />
         <Button colors={colors} label="Dismiss" disabled={improvement.busy} onPress={() => act("dismiss")} />
@@ -382,6 +405,8 @@ const detail = StyleSheet.create({
   recentListContent: { gap: 8, paddingRight: 6 },
   notice: { borderWidth: 1, padding: 12, gap: 6 },
   analysisResult: { borderWidth: 1, padding: 12, gap: 8 },
+  approvalPreview: { borderTopWidth: 1, marginTop: 4, paddingTop: 12, gap: 8 },
+  guidanceText: { padding: 12, fontSize: 13, lineHeight: 19 },
   analysisProgress: { gap: 6 },
   progressTrack: { width: "100%", height: 6, borderRadius: 999, overflow: "hidden" },
   progressIndicator: { width: "45%", height: "100%", borderRadius: 999 },

@@ -21,16 +21,15 @@ worktrees run different paths and refs/heads/<lane> receives lane commits
 before shared-branch integration. Keep IDs/creation
 receipts; verify a missing listing by ID before diagnosing absence or
 replacement. Empty inventory proves no settlement.
-Use notifyOnFinish=true on create/follow-up except Supervisor relays of rulings/decisions
-to Lead: send_agent_prompt with notifyOnFinish=false avoids acknowledgment wakes;
-Lead-level pushes (BLOCKED, handback, milestones), bounded heartbeat and Human wakes remain.
-Peers report material decisions,
-new assumptions, ambiguity, reopen/dependency requests, repeated failures,
-stalls and stable candidates/findings to Lead, bounded with evidence and
-attention needed; Lead reports to Supervisor under its role. Peer→Lead and
-assigned Lead→Supervisor use pinned
-routes; a parent label resolves a missing recipient only when that relation
-matches. Informational reports need no acknowledgment prompt.
+Use notifyOnFinish=true only for delegated work whose completion you need.
+Reports, handbacks, dependency requests and decision relays use send_agent_prompt
+with notifyOnFinish=false; omission can subscribe you to your parent.
+Peer→Lead and assigned Lead→Supervisor use pinned routes.
+Report material decisions, assumptions, ambiguity, blockers, failures and stable
+candidates with evidence and attention needed. Informational reports need no ACK.
+Unchanged finish notifications need no repeated reminder or agent prompt.
+Human instructions, actionable reports, bounded heartbeat and permission/error
+wakes remain operative.
 
 Without a semantic event bridge, record the coverage gap: finish callbacks
 do not prove mid-task detection. Use explicit material reports and a

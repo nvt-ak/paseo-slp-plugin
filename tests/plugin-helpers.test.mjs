@@ -53,6 +53,17 @@ const managedEnv = (home, over = {}) => ({
 
 // --- role-bundle: managed rendering ----------------------------------------
 
+for (const role of ['supervisor', 'lead', 'peer']) {
+  test(`${role} installed bundle suppresses reciprocal report callbacks and unchanged ACKs`, t => {
+    const dir = fixture(t), installed = join(dir, 'release');
+    install(root, installed);
+    const bundle = roleBundle(installed, role);
+    assert.match(bundle.instructions, /Reports\/relays use\s+send_agent_prompt with notifyOnFinish=false/);
+    assert.match(bundle.instructions, /Never ACK unchanged notifications/);
+    assert.match(bundle.instructions, /When only armed events remain and no local action is useful, end the turn\s+with text/);
+  });
+}
+
 test('unmanaged role bundle keeps the historical rendering and ordering', t => {
   const dir = fixture(t), installed = join(dir, 'release');
   install(root, installed);

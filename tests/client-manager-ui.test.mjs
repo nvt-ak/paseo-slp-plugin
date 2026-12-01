@@ -351,7 +351,10 @@ test('AI tool analysis exposes a structured candidate and human-gated lifecycle'
     'update-tool-improvement': async input => ({ schemaVersion: 1,
       candidate: candidate = makeCandidate(input.action === 'approve' ? 'implemented' : 'dismissed') }),
   }, true);
-  await act(async () => rig.reads.calls[0].resolve(runtime({ embeddedCandidateSha256: A })));
+  await act(async () => rig.reads.calls[0].resolve(runtime({ embeddedCandidateSha256: A,
+    managedProfiles: [{ id: 'slp-lead', provider: 'slp-omniroute-lead', model: 'room-lead',
+      modeId: 'default', thinkingOptionId: 'high', featureValues: { service_tier: 'priority' } }],
+  })));
   let text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Analyze failure patterns/);
   const card = rig.renderer.root.findAll(node => node.type.name === 'ToolFailureTelemetryCard')[0];
@@ -369,12 +372,73 @@ test('AI tool analysis exposes a structured candidate and human-gated lifecycle'
   text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Improvement state unavailable/);
   assert.match(text, /Execution prerequisites are the strongest supported cause/);
-  assert.match(text, /Approve & activate improvement/);
+  assert.match(text, /Approval preview/);
+  assert.match(text, /Before dispatch, verify the working directory/);
+  assert.match(text, /Grants no new scope, authority, permission, retry budget or acceptance claim/);
+  assert.match(text, /Runtime role guidance/);
+  assert.match(text, /Repository files changed/);
+  assert.match(text, /None/);
+  assert.match(text, /MCP server or schema changed/);
+  assert.match(text, /tool-failure-improvements\.json/);
+  assert.match(text, /Approve runtime guidance/);
   assert.match(text, /82%/);
+
+  const finished = deferredRpc(), creates = [];
+  rig.mod.paseoState.current.workspaces = {
+    list: async () => ({ entries: [
+      { id: 'workspace-a', projectDisplayName: 'Paseo SLP', name: 'main', title: 'Main repository',
+        projectRootPath: '/repo', workspaceDirectory: '/repo', workspaceKind: 'local_checkout',
+        internal: false, background: false, archivingAt: null },
+      { id: 'workspace-clone', projectDisplayName: 'Paseo SLP', name: 'fix-tool-calls', title: 'Fix tool calls',
+        projectRootPath: '/repo', workspaceDirectory: '/repo/.worktrees/fix-tool-calls', workspaceKind: 'worktree',
+        internal: false, background: false, archivingAt: null },
+      { id: 'workspace-duplicate', projectDisplayName: 'Paseo SLP', name: 'another-main-session', title: 'Another main session',
+        projectRootPath: '/repo', workspaceDirectory: '/repo', workspaceKind: 'local_checkout',
+        internal: false, background: false, archivingAt: null },
+    ], pageInfo: {}, requestId: 'list-a' }),
+    ref: id => ({ agents: { create: async options => {
+      creates.push({ id, options });
+      return { id: 'investigator-a', waitForFinish: () => finished.rpc({}) };
+    } } }),
+  };
+  await act(async () => control(rig, 'Select main repository').props.onPress());
+  text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Paseo SLP \/ Main repository/);
+  assert.doesNotMatch(text, /Fix tool calls|Another main session/);
+  assert.match(text, /Linked worktrees and checkout clones are excluded/);
+  await act(async () => control(rig, 'Investigate source-level fix').props.onPress());
+  assert.equal(creates.length, 1);
+  assert.equal(creates[0].id, 'workspace-a');
+  assert.equal(creates[0].options.config.provider, 'slp-omniroute-lead/room-lead');
+  assert.equal(creates[0].options.config.modeId, 'default');
+  assert.match(creates[0].options.config.systemPrompt, /read-only source investigation agent/);
+  assert.match(creates[0].options.prompt, /Do not edit or create files/);
+  assert.match(creates[0].options.prompt, /Matching outcomes: 3/);
+  assert.equal(creates[0].options.outputSchema.properties.changes.maxItems, 6);
+  assert.match(JSON.stringify(rig.renderer.toJSON()), /Inspecting code and preparing a reviewable proposal/);
+  await act(async () => finished.calls[0].resolve({ status: 'idle', error: null, final: null,
+    lastMessage: JSON.stringify({
+      summary: 'Validate paths before shell dispatch.',
+      rootCause: 'The wrapper dispatches an unresolved working directory.', confidence: 0.91,
+      recommendation: 'ready-for-review',
+      changes: [{ file: 'plugin/server/tool-runner.ts', symbols: ['dispatchTool'],
+        intent: 'Validate cwd before dispatch.',
+        proposedDiff: '--- a/plugin/server/tool-runner.ts\n+++ b/plugin/server/tool-runner.ts\n+assertValidCwd(cwd);' }],
+      tests: ['Reject a missing cwd before spawning.'], risks: ['May reject a previously tolerated relative path.'],
+      limitations: ['Telemetry does not contain raw arguments.'],
+    }),
+  }));
+  text = JSON.stringify(rig.renderer.toJSON());
+  assert.match(text, /Repository change preview/);
+  assert.match(text, /plugin\/server\/tool-runner\.ts/);
+  assert.match(text, /dispatchTool/);
+  assert.match(text, /assertValidCwd/);
+  assert.match(text, /Review only\. This preview cannot approve, edit or apply repository files/);
+  assert.match(text, /investigator-a/);
   await act(async () => card.props.improvement.update(candidate.id, candidate.updatedAt, 'approve'));
   text = JSON.stringify(rig.renderer.toJSON());
   assert.match(text, /Mark verified/);
-  assert.doesNotMatch(text, /Approve & activate improvement/);
+  assert.doesNotMatch(text, /Approve runtime guidance/);
 });
 
 test('Runtime details keeps secondary evidence collapsed and formats operation times', async t => {

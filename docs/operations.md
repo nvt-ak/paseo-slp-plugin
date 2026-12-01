@@ -1029,12 +1029,33 @@ twenty most recent candidates. This plugin state is required because the
 Manager owns the explicit analysis/approval interaction and the Jev credential;
 the repository protocol and harness own neither. Each candidate binds to a hash
 of the sanitized telemetry snapshot and becomes **Stale** when evidence changes.
-The Human controls the lifecycle. **Approve & activate improvement** moves a
+The Human controls the lifecycle. **Approve runtime guidance** moves a
 fresh Proposed candidate directly to Implemented and selects its packaged,
 allowlisted instruction for managed SLP role delivery; it never injects raw Jev
 text or edits repository source. Activation is disabled until the active binding
 matches the plugin's embedded runtime candidate, because an older role bundle
-cannot consume the guidance. Existing Approved records from earlier versions
+cannot consume the guidance. Before approval, the Manager shows the exact
+packaged instruction, when managed transports receive it, and the authority
+limits that remain binding. It also states explicitly that runtime approval
+changes no repository file or MCP schema and records only
+`slp-runtime/state/tool-failure-improvements.json` under the selected daemon
+home.
+
+**Source-level investigation is separate.** After analysis, the Human selects
+the canonical/main checkout for a registered repository and starts
+**Investigate source-level fix**. Linked worktrees and checkout clones are
+excluded, and duplicate sessions at the same canonical root are collapsed, so
+a durable proposal targets the repository source of truth once rather than each
+disposable copy. The plugin creates a retained, inspectable Lead agent there with a
+read-only system instruction and a bounded output schema. The resulting
+preview names repository-relative files and symbols, shows proposed unified
+diff excerpts, verification, risks and evidence limitations. If telemetry
+cannot be linked to repository code, the proposal must contain no file change.
+This preview has no apply or approval action; the plugin sends no source-change
+request. The retained transcript makes unexpected agent activity inspectable,
+and any later implementation remains a separate, explicit task.
+
+Existing Approved records from earlier versions
 require **Activate approved improvement**. Implemented can become Verified or
 Ineffective, and Dismissed remains available from Proposed. Proposed, Approved,
 Dismissed, Ineffective, stale and unknown templates do not affect runtime

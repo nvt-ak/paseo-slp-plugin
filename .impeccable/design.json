@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-25T16:45:06Z",
+  "generatedAt": "2026-11-27T11:30:26Z",
   "title": "Design System: Paseo SLP Manager",
   "extensions": {
     "typographyMeta": {
@@ -16,10 +16,51 @@
       { "name": "compact", "value": "host-provided layout.compact" }
     ]
   },
-  "components": [],
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Dominant Human action; runtime color roles are supplied by the active Paseo theme.",
+      "html": "<button class=\"ds-button ds-button-primary\">Approve &amp; activate this guidance</button>",
+      "css": ".ds-button { min-height:42px; padding:8px 14px; border:1px solid; border-radius:10px; font:600 14px/21px system-ui,sans-serif; } .ds-button-primary { color:HighlightText; background:Highlight; border-color:Highlight; } .ds-button:hover { opacity:.88; } .ds-button:active { opacity:.75; } .ds-button:focus-visible { outline:3px solid Highlight; outline-offset:2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Secondary action on a host-tonal surface.",
+      "html": "<button class=\"ds-button ds-button-ghost\">Refresh evidence</button>",
+      "css": ".ds-button { min-height:42px; padding:8px 14px; border:1px solid; border-radius:10px; font:600 14px/21px system-ui,sans-serif; } .ds-button-ghost { color:CanvasText; background:Canvas; border-color:GrayText; } .ds-button-ghost:hover { border-color:CanvasText; } .ds-button:active { opacity:.75; } .ds-button:focus-visible { outline:3px solid Highlight; outline-offset:2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Persistent-label field with host border and accent focus state.",
+      "html": "<label class=\"ds-field\"><span>Daemon home</span><input value=\"/Users/example/.paseo\" aria-label=\"Daemon home\"></label>",
+      "css": ".ds-field { display:grid; gap:5px; color:CanvasText; font:500 13px/18px system-ui,sans-serif; } .ds-field input { min-height:44px; padding:9px 12px; color:CanvasText; background:Canvas; border:1px solid GrayText; border-radius:10px; font:400 14px/21px system-ui,sans-serif; } .ds-field input:focus-visible { outline:3px solid Highlight; outline-offset:2px; border-color:Highlight; }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Compact textual state; semantic color supports but never replaces the label.",
+      "html": "<span class=\"ds-badge\">Ready to activate</span>",
+      "css": ".ds-badge { display:inline-flex; padding:3px 9px; color:CanvasText; background:Canvas; border:1px solid currentColor; border-radius:999px; font:700 11px/16px system-ui,sans-serif; }"
+    },
+    {
+      "name": "Evidence Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Flat bordered evidence plane with no shadow.",
+      "html": "<section class=\"ds-card\"><strong>Tool reliability evidence</strong><p>Bounded, redacted outcomes with failure classes kept separate.</p></section>",
+      "css": ".ds-card { max-width:520px; padding:16px; color:CanvasText; background:Canvas; border:1px solid GrayText; border-radius:12px; font:400 14px/21px system-ui,sans-serif; } .ds-card strong { display:block; margin-bottom:8px; font-weight:600; } .ds-card p { margin:0; color:GrayText; }"
+    }
+  ],
   "narrative": {
     "northStar": "The Evidence Specimen",
-    "overview": "The Manager presents operational evidence as a carefully typeset specimen: one qualified conclusion leads, supporting measurements align to a strict rhythm, and detailed records remain available without competing for first attention. It inherits Paseo's active theme and reserves large type for evidence-qualified conclusions.",
+    "overview": "The Manager presents operational evidence as a carefully typeset specimen: one qualified conclusion leads, supporting measurements align to a strict rhythm, and detailed records remain available without competing for first attention. The surface inherits Paseo's active theme and reserves large type for evidence-qualified conclusions.",
     "keyCharacteristics": [
       "Evidence-qualified hierarchy instead of equal-weight KPI cards.",
       "Flat tonal planes, fine dividers and restrained geometry.",
@@ -37,6 +78,7 @@
     "dos": [
       "Do lead Overview with one evidence-qualified conclusion and one next-step hierarchy.",
       "Do preserve exact distinctions between zero, unknown, unavailable, pending and incomplete.",
+      "Do show the exact effect and safety boundary before a Human-gated mutation.",
       "Do use standard pressables and buttons for navigation, with visible focus and descriptive accessibility labels.",
       "Do keep mutation controls in their dedicated configuration or maintenance sections.",
       "Do render timestamps in the viewer's local date, time and timezone while preserving the exact ISO value for accessibility and audit."
