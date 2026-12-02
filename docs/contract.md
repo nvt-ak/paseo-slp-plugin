@@ -165,6 +165,15 @@ without build dependencies. [Development](development.md#testing) owns checks.
 
 ## Authority and role policy
 
+`plugin/server/runtime/cli/workflow-approval.ts` owns the optional, on-demand
+Jev workflow/technical assessment. It reuses per-daemon Jev capability/key
+resolution and transport, independently of routing and communication supervision.
+The plugin capability gates provider transmission; repository instructions cannot
+enforce that runtime opt-in. It neither authenticates Human grants/caller roles
+nor adds execution, acceptance or external-action authority. The Supervisor
+procedure lives in `src/references/workflow-approval.md`; DevKit workflow and
+connector integration remain harness-owned.
+
 The current Human assignment supplies outcome, scope, phase/grants, proof and
 handback. Common policy owns authority, language, host boundaries, one writer,
 required gates, inbound route, Human stop and recovery; delegation owns the

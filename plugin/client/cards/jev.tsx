@@ -56,6 +56,7 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
   const [jevBaseUrl, setJevBaseUrl] = useState("");
   const [jevEnabledOn, setJevEnabledOn] = useState(false);
   const [jevRoutingOn, setJevRoutingOn] = useState(false);
+  const [jevWorkflowApprovalOn, setJevWorkflowApprovalOn] = useState(false);
   const [capabilityBusy, setCapabilityBusy] = useState(false);
   const [jevDirty, setJevDirty] = useState(false);
   const [jevBusy, setJevBusy] = useState(false);
@@ -107,6 +108,7 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
     if (jevDirty) return;
     setJevEnabledOn(jevView?.enabled === true);
     setJevRoutingOn(jevView?.capabilities?.routing === true);
+    setJevWorkflowApprovalOn(jevView?.capabilities?.workflowApproval === true);
     const kind = jevView?.provider?.kind === "typesafe" || jevView?.provider?.kind === "custom"
       ? jevView.provider.kind
       : "openrouter";
@@ -156,6 +158,7 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
           capabilities: {
             ...(jevView?.capabilities ?? {}),
             routing: jevRoutingOn,
+            workflowApproval: jevWorkflowApprovalOn,
           },
           provider: {
             kind: jevKind,
@@ -231,6 +234,7 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
   const setBaseUrl = (text: string) => { markEdited(); setJevBaseUrl(text); };
   const setEnabledOn = (next: boolean) => { markEdited(); setJevEnabledOn(next); };
   const setRoutingOn = (next: boolean) => { markEdited(); setJevRoutingOn(next); };
+  const setWorkflowApprovalOn = (next: boolean) => { markEdited(); setJevWorkflowApprovalOn(next); };
   // The Supervision card's on/off switch: one immediate set-jev built from
   // the SAVED view (never this card's draft), flipping only the supervision
   // capability under the view's CAS token. A dirty Jev draft stays a draft —
@@ -273,6 +277,7 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
     baseUrl: jevBaseUrl,
     enabledOn: jevEnabledOn,
     routingOn: jevRoutingOn,
+    workflowApprovalOn: jevWorkflowApprovalOn,
     capabilityBusy,
     dirty: jevDirty,
     busy: jevBusy,
@@ -289,6 +294,7 @@ export function useJevCard({ target, targetKey, sameTarget, callGetJev, callSetJ
     setBaseUrl,
     setEnabledOn,
     setRoutingOn,
+    setWorkflowApprovalOn,
     setSupervisionCapability,
     setKeyInput,
     save,
@@ -437,6 +443,14 @@ export function JevCard({ colors, compact, target, jev }: {
             onToggle={next => { jev.setRoutingOn(next); }}
             title="Routing decisions"
             hint="When armed, bound desk routing requires the server-side Jev choice. Compatibility CLI routing uses `slp route-decide`; prepare verifies its receipt offline."
+            />
+            <SwitchRow
+            colors={colors}
+            checked={jev.workflowApprovalOn}
+            disabled={!jev.fresh || !target || jev.busy || !jev.enabledOn}
+            onToggle={next => { jev.setWorkflowApprovalOn(next); }}
+            title="Workflow / technical approvals"
+            hint="Opt in to Jev assessment of bounded, low-risk Supervisor decisions via slp workflow-decide. Sends the supplied request, evidence and grant text to the saved provider. Requires a separate Human grant for each task; no business, scope, acceptance, tool or external-action authority."
             />
           {/* The supervision capability is switched in the Supervision section
                (one switch, with its disclosure); this line only points

@@ -485,7 +485,7 @@ test('seat formation policy stays within frozen per-file and total word budgets'
   const caps = {
   "src/common.md": 562,
   "src/delegation.md": 266,
-  "src/roles/supervisor.md": 337,
+  "src/roles/supervisor.md": 361,
   "src/roles/lead.md": 419,
   "src/roles/peer.md": 541,
   "src/templates/workspace-protocol.md": 997,
@@ -499,11 +499,21 @@ test('seat formation policy stays within frozen per-file and total word budgets'
   "src/references/governance.md": 665,
   "src/references/monitoring.md": 910,
   "src/references/jev-routing.md": 233,
-  "src/references/peer-tactics.md": 450
+  "src/references/peer-tactics.md": 450,
+  "src/references/workflow-approval.md": 355
 };
   const words = text => text.trim().split(/\s+/u).length;
   for (const [path, cap] of Object.entries(caps)) assert.ok(words(raw(path)) <= cap, `${path} exceeds ${cap} words`);
   const all = installUnitPaths(root).filter(path => path.startsWith('src/') && path.endsWith('.md'));
   assert.deepEqual([...all].sort(), Object.keys(caps).sort(), 'account for every installed policy file');
-  assert.ok(all.reduce((total, path) => total + words(raw(path)), 0) <= 10833, 'frozen total policy word ceiling; pruning needs no filler');
+  assert.ok(all.reduce((total, path) => total + words(raw(path)), 0) <= 11212, 'frozen total plus 379 words for bounded workflow approval; pruning needs no filler');
+});
+
+test('workflow approval preserves Human grants, Lead acceptance and tool/external boundaries', () => {
+  pins('src/roles/supervisor.md', /references\/workflow-approval.md before deciding/, /capability toggle is not a grant/);
+  pins('src/references/workflow-approval.md', /Verify the original Human instruction/,
+    /Lead retains technical ownership and final artifact acceptance/,
+    /source=devkit/, /source=external/, /consistency, not authenticity/,
+    /CLI neither authenticates Human grants nor verifies the invoking agent's role/,
+    /expired one yourself/, /escalated.*ask Human/, /does not execute tools/);
 });

@@ -22,7 +22,7 @@ read-only and does not verify or select a runtime for execution.
 | `upgrade`, `uninstall`, `verify` | No for the invoking CLI | Yes; the previous/target directory must be installed |
 | `desk-recover` | No | Yes; targets the selected home's desk state |
 
-`prepare`, `prepare-handoff`, `route-decide`, `monitor` and `record-build`
+`prepare`, `prepare-handoff`, `route-decide`, `workflow-decide`, `monitor` and `record-build`
 accept `-` instead of a request filename to parse JSON from stdin. `records`
 also reads report text from `-`.
 The parser accepts `-` as a positional target for every command; only these readers interpret it as stdin.
@@ -240,6 +240,58 @@ trusted context or route.catalogFile. New worktree: use Paseo create_workspace
 under its host-setup grant, then slp_seat_create placement existing; the desk's
 kind=worktree branch returns a gap before effects. Pending keeps the child ID
 and evidence without runnable delivery; replay never repairs or recreates it.
+
+## `workflow-decide`
+
+`workflow-decide <request.json|-> [--schema] [--out <path>] [--paseo-home <absolute-home>]`
+
+On-demand Jev assessment for a Supervisor's explicitly Human-delegated,
+low-risk workflow or technical proposition. It does not execute the ruling,
+grant tool permissions, accept artifacts or bypass mandatory Human/DevKit gates.
+Enable Jev and **Workflow / technical approvals** in the Manager's Jev card;
+both are off unless saved explicitly. Routing and supervision remain independent.
+
+`--schema` describes the strict request. For example:
+
+```json
+{
+  "schemaVersion": 1,
+  "requestId": "parser-plan-1",
+  "source": "devkit",
+  "decisionType": "technical",
+  "proposition": "Reuse the existing parser without changing requirements.",
+  "evidence": "Existing parser tests cover the required inputs; no new dependency or public API change. No contrary evidence found.",
+  "uncertainties": [],
+  "authority": {
+    "ref": "Original Human assignment reference",
+    "grant": "Replace this example with the verbatim applicable Human delegation.",
+    "scope": "This parser task only; no business, acceptance, tool or external-action grants.",
+    "expiresAt": "2026-12-02T04:00:00.000Z"
+  }
+}
+```
+
+The example is not a grant; its fixed expiry must not be reused. `source=external`
+means outside DevKit, not permission for external effects. `authority=null`
+is allowed and always escalates. Business/scope/acceptance/tool/external
+decision types, expired grants and nonempty uncertainties escalate before
+network access. Requests are bounded to 64 KiB UTF-8, checked for credential
+shapes and sent to the saved provider; redact sensitive information yourself.
+
+All five model answers (domain, risk, grant coverage, evidence and disposition)
+must qualify at confidence >= 0.95. Supplied probability distributions must be
+complete, normalized and support the selected answer at the same threshold.
+There are no automatic retries. Disabled/unavailable Jev, invalid answers or
+configuration changes during assessment escalate rather than approve.
+
+Exit 0 with `status=approved` supports only the hashed request, valid for at
+most five minutes and never past grant expiry. `status=escalated` exits 1;
+malformed/unsafe input also fails. Inspect JSON, not exit status alone.
+`--out` saves the result using the CLI's existing output behavior. Preserve it
+with the original request/evidence in the existing decision record; this command
+does not create an audit ledger or call a DevKit connector. Receipt hashes are
+consistency evidence, not authentication. Supervisor verifies the original
+Human grant, own role, current evidence and mandatory gates before acting.
 
 ## `route-decide`
 

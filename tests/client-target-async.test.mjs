@@ -31,6 +31,30 @@ const cards = {
     value: card => card.data?.sha256 ?? null, expected: home => supervisionResult(home).sha256,
     edit: card => card.edit(current => current), run: card => card.save(), busy: card => card.busy },
 };
+
+test('Jev workflow approval is an opt-in draft, preserves other capabilities and resets across targets', async t => {
+  const { state, read, write, update } = await setup(t, cards.jev);
+  await act(async () => read.calls[0].resolve(jevResult('/a')));
+  assert.equal(state.current.workflowApprovalOn, false);
+  await act(async () => state.current.setWorkflowApprovalOn(true));
+  assert.equal(write.calls.length, 0, 'a toggle alone does not write or grant authority');
+  let saving;
+  act(() => { saving = state.current.save(); });
+  assert.equal(write.calls[0].input.jev.capabilities.workflowApproval, true);
+  assert.equal(write.calls[0].input.jev.capabilities.supervision, true);
+  assert.equal(write.calls[0].input.jev.capabilities.routing, false);
+  await act(async () => {
+    write.calls[0].resolve({ jev: { ...jevResult('/a').jev, capabilities: write.calls[0].input.jev.capabilities } });
+    await saving;
+  });
+  assert.equal(state.current.workflowApprovalOn, true);
+  await update({ home: '/b' });
+  await act(async () => read.calls[1].resolve(jevResult('/b')));
+  assert.equal(state.current.workflowApprovalOn, false, 'another daemon does not inherit the opt-in');
+  await act(async () => state.current.setWorkflowApprovalOn(true));
+  assert.equal(state.current.dirty, true);
+  assert.equal(state.current.test, null);
+});
 async function setup(t, spec, strict = false) {
   const mod = await loadHooks(t);
   const read = deferredRpc(), write = deferredRpc();

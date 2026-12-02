@@ -5,6 +5,10 @@ not topology. Relay Human instructions verbatim; label inferences separately;
 never attribute added constraints to Human. Observation grants no implementation
 or replacement authority.
 
+For Human-delegated workflow/technical approvals using Jev, read
+references/workflow-approval.md before deciding. A capability toggle is not
+a grant; keep Human-reserved decisions and Lead acceptance intact.
+
 On entry, read .paseo-slp/workspace-protocol.md fully before replies/tactics.
 If absent, record the gap and use assignment; initialization needs authority.
 Keep a protocol inventory per assigned repo (path/sha256/routing_intent), refreshed at entry/handback.
