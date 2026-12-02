@@ -405,7 +405,7 @@ export type SupervisionAssessmentSummary = z.infer<typeof SupervisionAssessmentS
 /** One independent finding. Immutable once recorded; a later linked
  *  correction marks it resolved without erasing it. */
 export const SupervisionFinding = z.object({
-  axis: z.enum(["brief", "handback", "handling"]),
+  axis: z.enum(["brief", "handback", "handling", "loop"]),
   choice: z.string().max(40),
   confidence: z.number().min(0).max(1),
   at: z.string(),
@@ -428,7 +428,7 @@ export const SupervisionDelivery = z.object({
   recipient: Id,
   at: z.string(),
   reason: z.string().max(200).nullable(),
-  findings: z.array(z.enum(["brief", "handback", "handling"])).max(3),
+  findings: z.array(z.enum(["brief", "handback", "handling", "loop"])).max(4),
 }).strict();
 export type SupervisionDelivery = z.infer<typeof SupervisionDelivery>;
 
@@ -473,7 +473,7 @@ export const SupervisionObservation = z.object({
     source: z.enum(["route", "default"]),
     mode: z.enum(["shadow", "notify"]),
   }).strict().nullable().catch(null).default(null),
-  findings: z.array(SupervisionFinding).max(3).catch([]).default([]),
+  findings: z.array(SupervisionFinding).max(4).catch([]).default([]),
   delivery: SupervisionDelivery.nullable().catch(null).default(null),
 }).strict();
 export type SupervisionObservation = z.infer<typeof SupervisionObservation>;

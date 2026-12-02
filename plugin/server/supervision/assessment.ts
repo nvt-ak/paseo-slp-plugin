@@ -210,7 +210,7 @@ export interface EvidencePayload {
   messages: { key: string; callId: string; turnId: string | null; recipient: string; recipientRole: RecipientRole; prompt: string | null }[];
   uncertainMessages: { callId: string; turnId: string | null; recipient: string }[];
   peerSends: { callId: string; recipient: string; prompt: string }[];
-  priorFindings: { axis: "brief" | "handback" | "handling"; choice: string }[];
+  priorFindings: { axis: "brief" | "handback" | "handling" | "loop"; choice: string }[];
   /** Case/body provenance flags (Peer capture, gate marks). */
   flags: string[];
   /** Lead send-lane and chronology flags (handling-axis only). */

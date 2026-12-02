@@ -385,8 +385,9 @@ const AXIS_TEXT = {
   brief: "The Lead's brief to the Peer looks incomplete",
   handback: "The Peer's hand-back looks incomplete",
   handling: "The Lead did not deal with the Peer's hand-back",
+  loop: "The Lead and recipient look stuck in a reciprocal notification loop",
 } as const;
-export const describeAxis = (axis: "brief" | "handback" | "handling"): string => AXIS_TEXT[axis];
+export const describeAxis = (axis: "brief" | "handback" | "handling" | "loop"): string => AXIS_TEXT[axis];
 
 const DELIVERY_TEXT: Record<string, string> = {
   reserved: "Alert being sent",

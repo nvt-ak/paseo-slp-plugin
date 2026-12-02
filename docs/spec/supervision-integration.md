@@ -50,6 +50,7 @@ flowchart LR
 | `plugin/server/supervision/assessment.ts` | Rubric-2 questions, link questions, strict parsing, local gates, per-axis judgment. |
 | `plugin/server/supervision/observer.ts` | Hooks, discovery, chronology, cases, queue, archive generations, packets, findings, closure, dispatch pass. |
 | `plugin/server/supervision/delivery.ts` | Attempt store (mark-before-send), recipient predicate, alert template. |
+| `plugin/server/supervision/loop-detection.ts` | Deterministic, Jev-independent reciprocal notification-loop detection over the report lane (the `loop` finding axis). |
 | `plugin/client/cards/supervision.tsx`, `plugin/client/supervision-form.ts` | Manager card and its view model (scope, pickers, plain-English text, findings summary). |
 | `plugin/client/supervision-controls.ts` | The recipient-workspace bell. |
 
@@ -381,6 +382,23 @@ jobs, per-case evidence version, archive generations, gate-down purges,
 config and gate file stamps); any change discards the paid answer before it
 is used.
 
+**Reciprocal notification-loop detection.** A fourth, independent finding
+axis (`loop`) runs deterministically before every Jev call — no model spend,
+no threshold, confidence fixed at 1. It scans the case's confirmed
+report-lane sends only (Lead→Supervisor; the room lane Lead↔Peer is
+excluded — ordinary multi-step work can legitimately send it many times in a
+row) in append order, and records an open `loop` finding the first time the
+newest contiguous run to one recipient, uninterrupted by any other
+recipient, reaches 4. Like every other axis it is recorded at most once per
+case (immutable once added) and is never auto-resolved: a human Supervisor
+reviews it like any other suspected communication issue. It is eligible for
+`notify` delivery immediately, the same as `handling` mishandling (no
+pending-delay wait), because the risk it flags is the relay/report cadence
+itself — waiting for the checkpoint would let the loop continue unobserved.
+The heuristic judges repetition, never content: a paraphrased relay still
+counts, and a legitimate four-message exchange can also trip it — the
+finding is a prompt for review, not a verdict that a loop actually occurred.
+
 **Retention of process state.** Capture and send dedupe windows are pruned
 after 24 h (a duplicate hook delivery arrives within moments); an archived
 Lead's send dedupe is dropped at archive, since its dead-era captures fail
@@ -407,9 +425,9 @@ pass after each drain:
 
 - **Eligibility.** Open findings whose confidence meets the *current*
   threshold and that were not yet attempted for this recipient. Handling
-  mishandling is eligible immediately; brief/handback findings only after
-  the pending-delay checkpoint, so a Lead correction linked before it
-  prevents the alert. `pending` is never eligible.
+  mishandling and `loop` are eligible immediately; brief/handback findings
+  only after the pending-delay checkpoint, so a Lead correction linked
+  before it prevents the alert. `pending` is never eligible.
 - **Revalidation.** Before any attempt the recipient is refreshed and must
   be the exact id, an exact `slp-<family>-supervisor`, not archived, and in
   a deliverable status. After the await the case, gate, effective route
@@ -455,13 +473,14 @@ pass after each drain:
   overwritten; each reservation re-reads it, so repairing or removing it
   recovers without a reload. A write failure after a clean read refuses the
   reservation too (`delivery-store-write-failed`).
-- **Attempt retention.** Memory and disk hold the same set, ≤200 rows and
+- **Attempt retention.** Memory and disk hold the same set, ≤260 rows and
   ≤30 days. Records of live cases are pinned — they are the no-repeat
   authority for cases that can still dispatch — and the newest other records
-  fill the rest. A case holds at most three attempt records across all
-  recipients (`delivery-attempt-ceiling`), so the ≤64 live cases pin at most
-  192 rows; a reservation is refused (`delivery-store-full`) rather than
-  evict another live case's record. Records of closed cases are audit only:
+  fill the rest. A case holds at most four attempt records across all
+  recipients — one per finding axis (brief/handback/handling/loop)
+  (`delivery-attempt-ceiling`), so the ≤64 live cases pin at most 256 rows;
+  a reservation is refused (`delivery-store-full`) rather than evict
+  another live case's record. Records of closed cases are audit only:
   a closed case never reopens in-process and cases are not replayed after a
   restart.
 - **Template.** Code-generated and deterministic: a fixed header

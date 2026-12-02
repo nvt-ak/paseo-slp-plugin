@@ -22,6 +22,7 @@ import { makeHome } from './helpers/plugin-doubles.mjs';
 const LEAD = '11111111-1111-4111-8111-111111111111';
 const PEER = '22222222-2222-4222-8222-222222222222';
 const SUP = '33333333-3333-4333-8333-333333333333';
+const OTHER = '44444444-4444-4444-8444-444444444444';
 const CASE = 'c'.repeat(64);
 
 // ---------------------------------------------------------------------------
@@ -99,44 +100,44 @@ test('delivery store: repairing the history recovers without a reload; old rows 
   assert.deepEqual(aged.store.list(), [], '30-day retention');
 });
 
-test('delivery store: memory and disk stay within 200 rows; live-case records are pinned', t => {
+test('delivery store: memory and disk stay within 260 rows; live-case records are pinned', t => {
   let clock = Date.parse('2026-09-26T00:00:00Z');
   const live = new Set([fp(1)]);
   const { stableRoot, store } = storeFor(t, () => clock, () => live);
   // The live case reserves first — it becomes the OLDEST row.
   assert.equal(store.reserve(record({ key: deliveryKey(fp(1), ['handling'], SUP), caseFingerprint: fp(1) })).ok, true);
-  for (let i = 2; i <= 206; i += 1) {
+  for (let i = 2; i <= 266; i += 1) {
     clock += 1000;
     const key = deliveryKey(fp(i), ['brief'], SUP);
     assert.equal(store.reserve(record({ key, caseFingerprint: fp(i), findings: ['brief'], messageId: alertMessageId(key) })).ok, true);
   }
-  assert.equal(store.size(), 200, 'in-memory rows are bounded, not only the serialized ones');
-  assert.equal(diskRows(stableRoot).length, 200);
+  assert.equal(store.size(), 260, 'in-memory rows are bounded, not only the serialized ones');
+  assert.equal(diskRows(stableRoot).length, 260);
   assert.deepEqual([...store.attempted(fp(1), SUP)], ['handling'], 'the live case keeps its no-repeat record');
   assert.equal(store.attempted(fp(2), SUP).size, 0, 'the oldest closed-case record is evicted first');
-  assert.equal(store.attempted(fp(206), SUP).size, 1);
+  assert.equal(store.attempted(fp(266), SUP).size, 1);
   // Reload applies the same retention.
   const reloaded = createDeliveryStore(stableRoot, { now: () => clock, uuid: () => 'r', liveCases: () => live });
-  assert.equal(reloaded.list().length, 200);
+  assert.equal(reloaded.list().length, 260);
 });
 
 test('delivery store: per-case attempt ceiling, and live records are never evicted to make room', t => {
   const { store } = storeFor(t, undefined, () => new Set([CASE]));
-  for (const recipient of [SUP, PEER, LEAD]) {
+  for (const recipient of [SUP, PEER, LEAD, OTHER]) {
     assert.equal(store.reserve(record({ key: deliveryKey(CASE, ['handling'], recipient), recipient })).ok, true);
   }
   assert.deepEqual(store.reserve(record({ key: deliveryKey(CASE, ['brief'], SUP), findings: ['brief'] })), { ok: false, reason: 'delivery-attempt-ceiling' });
-  // 200 live cases already pinned → a 201st reservation is refused, not
+  // 260 live cases already pinned → a 261st reservation is refused, not
   // admitted by evicting another live case's record.
   const live = new Set();
   const full = storeFor(t, undefined, () => live);
-  for (let i = 1; i <= 200; i += 1) {
+  for (let i = 1; i <= 260; i += 1) {
     live.add(fp(i));
     assert.equal(full.store.reserve(record({ key: deliveryKey(fp(i), ['handling'], SUP), caseFingerprint: fp(i) })).ok, true);
   }
-  live.add(fp(201));
-  assert.deepEqual(full.store.reserve(record({ key: deliveryKey(fp(201), ['handling'], SUP), caseFingerprint: fp(201) })), { ok: false, reason: 'delivery-store-full' });
-  assert.equal(full.store.size(), 200);
+  live.add(fp(261));
+  assert.deepEqual(full.store.reserve(record({ key: deliveryKey(fp(261), ['handling'], SUP), caseFingerprint: fp(261) })), { ok: false, reason: 'delivery-store-full' });
+  assert.equal(full.store.size(), 260);
 });
 
 test('delivery key and message id are deterministic and finding-order independent', () => {

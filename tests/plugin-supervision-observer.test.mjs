@@ -2310,6 +2310,76 @@ test('observer: a qualifying escalation to the route Supervisor can be the dispo
   assert.equal(rows[0].state, 'evaluated');
 });
 
+test('loop: four uninterrupted report-lane sends to the Supervisor trip a loop finding and notify once', async t => {
+  const { observer, paseo, home } = await baseSetup(t, { responses: [PENDING], route: { mode: 'notify', pendingDelayMs: 60_000 } });
+  observer.onCreated(peerHook(), paseo);
+  observer.onTurn(peerTurn(), paseo);
+  await observer.idle();
+  for (let i = 1; i <= 4; i += 1) {
+    observer.onStart(leadStart(`turn-l${i}`));
+    observer.onTurn(leadEnd([codexSend(`c${i}`, SUP, `status update ${i}`)], { turnId: `turn-l${i}` }), paseo);
+    await observer.idle();
+  }
+  const [row] = ringRows(home);
+  const loop = row.findings.find(finding => finding.axis === 'loop');
+  assert.ok(loop, 'a loop finding is recorded');
+  assert.equal(loop.status, 'open');
+  assert.equal(loop.evidenceCallId, 'c1', 'anchored at the oldest call in the uninterrupted run');
+  assert.equal(paseo.sent.filter(send => send.id === SUP).length, 1, 'one notify attempt for the loop finding');
+  assert.match(paseo.sent.find(send => send.id === SUP).text, /Reciprocal notification loop/);
+});
+
+test('loop: a room-lane (Lead\u2194Peer) run of equal length never trips — only the report lane counts', async t => {
+  const { observer, paseo, home } = await baseSetup(t, { responses: [PENDING], route: { mode: 'notify', pendingDelayMs: 60_000 } });
+  observer.onCreated(peerHook(), paseo);
+  observer.onTurn(peerTurn(), paseo);
+  await observer.idle();
+  for (let i = 1; i <= 7; i += 1) {
+    observer.onStart(leadStart(`turn-l${i}`));
+    observer.onTurn(leadEnd([codexSend(`c${i}`, PEER, `update ${i}`)], { turnId: `turn-l${i}` }), paseo);
+    await observer.idle();
+  }
+  const [row] = ringRows(home);
+  assert.equal(row.findings.find(finding => finding.axis === 'loop'), undefined, 'ordinary room traffic is not a loop');
+});
+
+test('loop: an interrupting other-recipient report resets the run below threshold', async t => {
+  const { observer, paseo, home } = await baseSetup(t, { responses: [PENDING], route: { mode: 'notify', pendingDelayMs: 60_000 } });
+  observer.onCreated(peerHook(), paseo);
+  observer.onTurn(peerTurn(), paseo);
+  await observer.idle();
+  observer.onStart(leadStart('turn-l1'));
+  observer.onTurn(leadEnd([codexSend('c1', SUP, 'update 1')], { turnId: 'turn-l1' }), paseo);
+  await observer.idle();
+  observer.onStart(leadStart('turn-l2'));
+  observer.onTurn(leadEnd([codexSend('c2', SUP, 'update 2')], { turnId: 'turn-l2' }), paseo);
+  await observer.idle();
+  observer.onStart(leadStart('turn-l3'));
+  observer.onTurn(leadEnd([codexSend('c3', PEER, 'unrelated room message')], { turnId: 'turn-l3' }), paseo);
+  await observer.idle();
+  observer.onStart(leadStart('turn-l4'));
+  observer.onTurn(leadEnd([codexSend('c4', SUP, 'update 3')], { turnId: 'turn-l4' }), paseo);
+  await observer.idle();
+  const [row] = ringRows(home);
+  assert.equal(row.findings.find(finding => finding.axis === 'loop'), undefined, 'the room send interrupts the run — only 1 uninterrupted report send follows it');
+});
+
+test('loop: recorded at most once per case — a continuing run never re-adds the axis', async t => {
+  const { observer, paseo, home } = await baseSetup(t, { responses: [PENDING], route: { mode: 'notify', pendingDelayMs: 60_000 } });
+  observer.onCreated(peerHook(), paseo);
+  observer.onTurn(peerTurn(), paseo);
+  await observer.idle();
+  for (let i = 1; i <= 6; i += 1) {
+    observer.onStart(leadStart(`turn-l${i}`));
+    observer.onTurn(leadEnd([codexSend(`c${i}`, SUP, `status update ${i}`)], { turnId: `turn-l${i}` }), paseo);
+    await observer.idle();
+  }
+  const [row] = ringRows(home);
+  const loopFindings = row.findings.filter(finding => finding.axis === 'loop');
+  assert.equal(loopFindings.length, 1, 'one loop finding total, anchored at the first qualifying run');
+  assert.equal(loopFindings[0].evidenceCallId, 'c1');
+});
+
 test('observer: ring rows persisted before the new fields existed still load', async t => {
   const home = makeHome(t);
   const dir = join(home, 'slp-runtime', 'state');

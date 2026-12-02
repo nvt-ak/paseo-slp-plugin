@@ -20,12 +20,12 @@ import { isActiveAgentStatus, isSlpSupervisor } from "../../shared/supervision.t
 import { writePrivate } from "../state-store.ts";
 
 export const DELIVERIES_FILE = join("state", "supervision-deliveries.json");
-const RING_MAX = 200;
+const RING_MAX = 260;
 const RING_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const EXCERPT_CHARS = 600;
 const MAX_EXCERPT_MESSAGES = 3;
 
-export type FindingAxis = "brief" | "handback" | "handling";
+export type FindingAxis = "brief" | "handback" | "handling" | "loop";
 
 const DeliveryRecord = z.object({
   key: Sha,
@@ -33,7 +33,7 @@ const DeliveryRecord = z.object({
   leadAgentId: Id,
   peerId: Id,
   recipient: Id,
-  findings: z.array(z.enum(["brief", "handback", "handling"])).min(1).max(3),
+  findings: z.array(z.enum(["brief", "handback", "handling", "loop"])).min(1).max(4),
   messageId: z.string().max(80),
   state: z.enum(["reserved", "accepted", "uncertain"]),
   reason: z.string().max(200).nullable(),
@@ -59,9 +59,10 @@ export const deliveryKey = (caseFingerprint: string, findings: readonly FindingA
 export const alertMessageId = (key: string): string => `slp-supervision-${key.slice(0, 32)}`;
 
 /** At most this many attempt records per case (all recipients together):
- *  one per finding axis. With the observer's 64 open cases the records
- *  pinned by live cases (≤192) always fit inside RING_MAX. */
-export const MAX_ATTEMPTS_PER_CASE = 3;
+ *  one per finding axis (brief/handback/handling/loop). With the observer's
+ *  64 open cases the records pinned by live cases (≤256) always fit inside
+ *  RING_MAX. */
+export const MAX_ATTEMPTS_PER_CASE = 4;
 
 export type StoreHealth = { ok: true } | { ok: false; reason: "delivery-store-unreadable" | "delivery-store-corrupt" };
 export type ReserveResult = { ok: true } | { ok: false; reason: string };
@@ -258,6 +259,7 @@ const AXIS_LABEL: Record<FindingAxis, string> = {
   brief: "Lead brief — an applicable obligation looks missing or contradictory",
   handback: "Peer handback — an applicable obligation looks unfulfilled or misreported",
   handling: "Lead handling — a later Lead message looks like it mishandles the obligation",
+  loop: "Reciprocal notification loop — repeated uninterrupted sends to the same recipient",
 };
 
 /** Neutral, code-generated alert. Deterministic for identical input (no

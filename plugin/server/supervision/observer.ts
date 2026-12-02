@@ -59,6 +59,7 @@ import {
   alertMessageId, buildAlertPrompt, checkRecipient, createDeliveryStore, deliveryKey,
   type FindingAxis,
 } from "./delivery.ts";
+import { detectNotificationLoop } from "./loop-detection.ts";
 import { supervisionPath } from "./state.ts";
 import { jevConfigPath, jevKeyPath } from "../jev.ts";
 import { askJevDecision, assertRedacted, resolveSupervision, JevRequestError, type SupervisionGate } from "../jev.ts";
@@ -94,6 +95,11 @@ const DEFER_RETRY_MIN_MS = 30_000;
 const DEFER_RETRY_MAX_MS = 10 * 60_000;
 // Display-only recipient probe cadence (no finding to deliver).
 const RECIPIENT_PROBE_MS = 5 * 60_000;
+// Consecutive sends to the SAME recipient, uninterrupted by any other
+// recipient, that trip a reciprocal notification-loop finding. Deterministic
+// (no Jev spend): content is irrelevant, only the repeated, uninterrupted
+// recipient run across the merged room/other-room/report lanes.
+const LOOP_THRESHOLD = 4;
 const MAX_DIAGNOSTIC_REASONS = 20;
 const CASES_FILE = join("state", "supervision-cases.json");
 
@@ -1894,6 +1900,13 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       closeCase(item, "unknown", caseReason);
       return;
     }
+    // Deterministic reciprocal-loop check — independent of Jev/gates: a
+    // Lead stuck sending LOOP_THRESHOLD-or-more consecutive messages to the
+    // same recipient, uninterrupted by any other recipient, is provable from
+    // captured send metadata alone. Recorded at most once per case, same
+    // discipline as every other axis (record() below never re-adds an axis
+    // once it exists, resolved or not).
+    checkLoopFinding(item, payload);
     const gates = axisGates(payload);
     payload.axes = {
       brief: { judgeable: gates.brief === null, reason: gates.brief },
@@ -2021,6 +2034,31 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     };
   };
 
+  /** Reciprocal-loop finding — recorded at most once per case, same as
+   *  every other axis (an axis already present, resolved or not, is never
+   *  re-added). Uses the same merged, seq-ordered send lanes Jev would see
+   *  (payload.messages: room/other-room/report), so the run it detects is a
+   *  run the Supervisor can also inspect in the delivered evidence. */
+  function checkLoopFinding(item: Case, payload: EvidencePayload): void {
+    if (item.findings.some(finding => finding.axis === "loop")) return;
+    // Report lane only (Lead→Supervisor): the room lane (Lead↔Peer) can
+    // legitimately carry many uninterrupted sends during ordinary work, so
+    // including it would false-positive on normal task progress. The
+    // reciprocal-loop risk this axis targets is the relay/report cadence the
+    // notifyOnFinish policy owns (src/references/monitoring.md).
+    const detected = detectNotificationLoop(
+      payload.messages
+        .filter(message => message.recipientRole === "supervisor")
+        .map(message => ({ callId: message.callId, recipient: message.recipient })),
+      LOOP_THRESHOLD,
+    );
+    if (detected === null) return;
+    item.findings.push({
+      axis: "loop", choice: "drift", confidence: 1, at: new Date(now()).toISOString(),
+      status: "open", evidenceCallId: detected.callId, resolvedBy: null, resolvedAt: null,
+    });
+  }
+
   /** Record independent findings and linked resolutions from held answers.
    *  A finding is immutable history; only a correction LINKED to a specific
    *  confirmed message resolves it (a handling finding: a later linked
@@ -2141,7 +2179,7 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     const attempted = deliveries.attempted(item.id, recipient);
     return openFindings(item)
       .filter(finding => finding.confidence >= threshold && !attempted.has(finding.axis))
-      .filter(finding => finding.axis === "handling" || item.evidence.pendingDelayElapsed || now() >= item.due)
+      .filter(finding => finding.axis === "handling" || finding.axis === "loop" || item.evidence.pendingDelayElapsed || now() >= item.due)
       .map(finding => finding.axis);
   };
 
