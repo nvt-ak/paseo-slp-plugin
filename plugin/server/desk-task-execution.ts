@@ -2194,13 +2194,15 @@ export function createTaskObserver(ctx: RunnerCtx, deps: TaskExecutionDeps): Tas
           report.evidence = [{ kind: "gap", ref: "dependency-delta-pin-mismatch" }]; continue;
         }
         const actual = new Map(measure.entries.map(entry => [entry.path, entry]));
-        const expected = expectedStageMap(saved, { entries: [], changedPaths: [], digest: "" });
+        const expected = new Map(saved.entries.flatMap(entry => "kind" in entry && (entry.kind === "file" || entry.kind === "symlink")
+          ? [[entry.path, entry] as const] : []));
         const mismatches = delta.changedPaths.filter(path => {
           const entry = actual.get(path);
           const want = expected.get(path);
           if (want === undefined) return entry !== undefined && !("deleted" in entry);
           return entry === undefined || "deleted" in entry || entry.kind === "gitlink"
-            || `${entry.kind}:${entry.sha256}:${entry.mode}` !== want;
+            || entry.kind !== want.kind || entry.sha256 !== want.sha256
+            || (entry.mode !== want.mode && !(measure.kind === "git-reference" && entry.kind === "symlink"));
         });
         report.available = mismatches.length === 0;
         report.actualTargetPin = {

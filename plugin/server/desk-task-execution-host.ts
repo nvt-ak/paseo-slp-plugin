@@ -468,7 +468,7 @@ export type RepositoryMeasure = {
 export function measureMapSha256(measure: Pick<RepositoryMeasure, "entries">): string {
   const entries = measure.entries.filter((entry): entry is Exclude<RepoEntry, { deleted: true }> => !("deleted" in entry)).map(entry =>
     entry.kind === "file" || entry.kind === "symlink"
-      ? { path: entry.path, kind: entry.kind, mode: entry.mode, sha256: entry.sha256 }
+      ? { path: entry.path, kind: entry.kind, mode: entry.kind === "symlink" ? 0o777 : entry.mode, sha256: entry.sha256 }
       : entry).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   return sha256Hex(JSON.stringify(entries));
 }

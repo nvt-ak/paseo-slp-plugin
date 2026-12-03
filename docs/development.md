@@ -230,6 +230,14 @@ the README; contracts remain with the owner documents listed there.
 
 ### Independent review probes
 
+Git-reference dependency checks compare symlink targets and kinds, not the
+filesystem's symlink permission bits: Git records a symlink as `120000`, while
+macOS and Linux may expose different permission bits for the same link. The
+reference entry-map digest uses `0777` for symlinks. Regular-file permission
+bits remain exact, including materialization under a restrictive umask.
+Filesystem snapshots, integration staging, recovery and cleanup evidence retain
+their actual filesystem mode semantics.
+
 For a proof audit that needs writes, materialize the frozen candidate outside
 the working checkout before probing:
 

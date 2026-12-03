@@ -289,6 +289,25 @@ test('suboperation identities stay bounded and distinct for maximum length reque
 });
 
 
+test('Git reference entry maps ignore symlink permission bits but retain content, kind and file modes', () => {
+  const entries = [
+    { path: 'link', kind: 'symlink', mode: 0o777, sha256: 'a'.repeat(64) },
+    { path: 'file', kind: 'file', mode: 0o644, sha256: 'b'.repeat(64) },
+  ];
+  const expected = measureMapSha256({ entries });
+  for (const mode of [0o755, 0o700]) {
+    assert.equal(measureMapSha256({ entries: [{ ...entries[0], mode }, entries[1]] }), expected);
+  }
+  for (const changed of [
+    [{ ...entries[0], sha256: 'c'.repeat(64) }, entries[1]],
+    [{ ...entries[0], kind: 'file' }, entries[1]],
+    [entries[0], { ...entries[1], mode: 0o600 }],
+    [entries[0], { ...entries[1], mode: 0o755 }],
+  ]) {
+    assert.notEqual(measureMapSha256({ entries: changed }), expected);
+  }
+});
+
 test('Git reference maps retain binary bytes and executable class without dirty checkout claims', async t => {
   const w = world(t);
   const bytes = Buffer.from([0, 255, 128, 1, 2]);
