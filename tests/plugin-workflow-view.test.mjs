@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { bindWorkspaceDesk, readWorkspaceWorkflow } from '../plugin/server/workflow-view.ts';
@@ -15,7 +15,7 @@ import { runScopeDeclare, runScopeTransition, runScopeReview } from '../plugin/s
 import { memberRow, seedMemberships } from './helpers/desk-bridge-fixture.mjs';
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'slp-workflow-view-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'slp-workflow-view-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, 'home'); mkdirSync(home); writeFileSync(join(home, 'config.json'), '{}\n');
   const previous = process.env.PASEO_HOME;

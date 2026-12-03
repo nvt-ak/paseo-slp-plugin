@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalSha256 } from '../plugin/server/config-view.ts';
@@ -16,7 +16,7 @@ import { install } from '../plugin/server/runtime/cli/package.ts';
 import { fileURLToPath } from 'node:url';
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'slp-formation-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'slp-formation-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const stableRoot = join(root, 'slp-runtime'); mkdirSync(stableRoot);
   const row = memberRow('formation-parent', {}, { agentId: 'parent', role: 'lead', createCwd: root, workspaceId: 'workspace' });

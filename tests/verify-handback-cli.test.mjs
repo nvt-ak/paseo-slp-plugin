@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,7 +56,7 @@ test('verify-handback prints the view on stdout, exit 0, silent stderr', t => {
   const view = JSON.parse(res.stdout);
   assert.equal(view.kind, 'slp-verify-handback');
   assert.equal(view.summary, 'match');
-  assert.equal(view.input.repo, w.repo);
+  assert.equal(view.input.repo, realpathSync(w.repo));
 });
 
 test('verify-handback wires --expect-file repeats, --expect-parent/--expect-workspace', t => {

@@ -15,7 +15,7 @@ import { committedRepository, placementFixture } from './helpers/formation-place
 const root = fileURLToPath(new URL('..', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function directory(t) {
-  const dir = fs.mkdtempSync(join(tmpdir(), 'slp-episode-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'slp-episode-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(join(dir, '.paseo-slp'));
   return dir;

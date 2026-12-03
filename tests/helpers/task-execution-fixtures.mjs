@@ -53,7 +53,7 @@ export const GIT_ENV = {
 export const git = (repo, args) =>
   execFileSync('git', ['--no-optional-locks', '-C', repo, ...args], { encoding: 'utf8', env: GIT_ENV }).trim();
 
-export function world(t, dir = mkdtempSync(join(tmpdir(), 'slp-taskexec-'))) {
+export function world(t, dir = realpathSync(mkdtempSync(join(tmpdir(), 'slp-taskexec-')))) {
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   const repo = join(dir, 'repo');
   const scratch = join(dir, 'scratch');
