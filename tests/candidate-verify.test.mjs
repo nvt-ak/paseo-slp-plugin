@@ -525,6 +525,7 @@ test('P suite — artifact pin values (contract stays matched)', async t => {
         expectFiles: [pin],
       };
       let internals = {};
+      let driftReads = 0;
       if (p === 'different') pin.sha256 = flip(pinSha);
       if (p === 'missing') pin.path = 'MISSING.txt';
       if (p === 'over-cap') {
@@ -532,20 +533,20 @@ test('P suite — artifact pin values (contract stays matched)', async t => {
         pin.path = 'big.txt';
       }
       if (p === 'drift') {
-        const target = resolve(w.repo, 'pin.txt');
-        let reads = 0;
+        const target = realpathSync(join(w.repo, 'pin.txt'));
         internals = {
           readPin: path => {
             try {
               const bytes = readFileSync(path);
               if (bytes.length > VERIFY_LIMITS.pinMaxBytes) return { state: 'over-cap' };
-              if (path === target) { reads += 1; if (reads === 2) return { state: 'ok', bytes: Buffer.concat([bytes, Buffer.from('x')]) }; }
+              if (path === target) { driftReads += 1; if (driftReads === 2) return { state: 'ok', bytes: Buffer.concat([bytes, Buffer.from('x')]) }; }
               return { state: 'ok', bytes };
             } catch { return { state: 'missing' }; }
           },
         };
       }
       const view = await verifyHandback(input, internals);
+      if (p === 'drift') assert.equal(driftReads, 2, 'artifact drift seam observes both canonical-path reads');
       assert.equal(view.pins.length, 1);
       const expected = { equal: 'match', different: 'mismatch', missing: 'incomplete', 'over-cap': 'incomplete', drift: 'incomplete' }[p];
       assert.equal(view.pins[0].result, expected);
