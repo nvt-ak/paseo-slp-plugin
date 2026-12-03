@@ -63,6 +63,27 @@ test('integrated install previews, preserves preferences and unrelated config, a
   assert.equal(existsSync(destination), false);
 });
 
+test('standalone receipt accepts its exact independently launchable provider domain and rejects partial domains', t => {
+  const { home, destination } = fixture(t);
+  installPaseo(root, destination, home, true);
+  const bindingPath = join(destination, 'paseo-binding.json');
+  const binding = readJson(bindingPath);
+  assert.equal(Object.keys(binding.providers).length, 18);
+  assert.ok(Object.hasOwn(binding.providers, 'slp-omniroute-lead'));
+  assert.ok(!Object.hasOwn(binding.providers, 'slp-antigravity-lead'));
+  assert.equal(uninstallPaseo(destination).applied, false);
+  const before = readFileSync(join(home, 'config.json'), 'utf8');
+  delete binding.providers['slp-omniroute-peer'];
+  writeFileSync(bindingPath, json(binding));
+  const manifestPath = join(destination, 'installed.json');
+  const manifest = readJson(manifestPath);
+  manifest.paseoBindingSha256 = hash(readFileSync(bindingPath));
+  writeFileSync(manifestPath, json(manifest));
+  assert.throws(() => uninstallPaseo(destination, true), /Invalid standalone binding/);
+  assert.equal(readFileSync(join(home, 'config.json'), 'utf8'), before);
+  assert.equal(existsSync(destination), true);
+});
+
 test('standalone install requires an exclusive destination for directories, files and symlinks', t => {
   const { dir } = fixture(t);
   const existingDirectory = join(dir, 'existing-directory');
@@ -294,14 +315,16 @@ function fakeSource(dir, marker) {
   return source;
 }
 
-test('standalone legacy12 upgrade preserves retained bytes, original baseline and settings while registering current15', t => {
+test('standalone legacy12 upgrade preserves retained bytes, original baseline and settings while registering current standalone providers', t => {
   const { dir, home, destination } = fixture(t);
   config(home, { version: 1, agents: { providers: { personal: { extends: 'codex', command: ['/bin/true'], label: 'Keep' } } }, daemon: { mcp: { enabled: false, injectIntoAgents: false } } });
   installPaseo(fakeSource(dir, 'historical'), destination, home, true);
   const receiptFile = join(destination, 'paseo-binding.json');
   const historical = readJson(receiptFile); const raw = readJson(join(home, 'config.json'));
   for (const role of ['supervisor', 'lead', 'peer']) {
-    delete historical.providers[`slp-opencode-${role}`]; delete raw.agents.providers[`slp-opencode-${role}`];
+    for (const family of ['opencode', 'omniroute']) {
+      delete historical.providers[`slp-${family}-${role}`]; delete raw.agents.providers[`slp-${family}-${role}`];
+    }
   }
   writeFileSync(receiptFile, json(historical));
   const manifestPath = join(destination, 'installed.json'); const manifest = readJson(manifestPath);
@@ -316,7 +339,7 @@ test('standalone legacy12 upgrade preserves retained bytes, original baseline an
   assert.deepEqual(readFileSync(receiptFile), oldReceiptBytes); assert.deepEqual(readFileSync(manifestPath), oldManifestBytes);
   upgradePaseo(source, target, destination, true);
   const next = readJson(join(target, 'paseo-binding.json'));
-  assert.equal(Object.keys(next.providers).length, 15); assert.deepEqual(next.mcpBefore, historical.mcpBefore);
+  assert.equal(Object.keys(next.providers).length, 18); assert.deepEqual(next.mcpBefore, historical.mcpBefore);
   assert.deepEqual(next.profiles.find(p => p.id === 'slp-lead'), selected);
   assert.deepEqual(readFileSync(receiptFile), oldReceiptBytes); assert.deepEqual(readFileSync(manifestPath), oldManifestBytes);
   assert.deepEqual(readJson(join(home, 'config.json')).agents.providers.personal, raw.agents.providers.personal);
@@ -331,7 +354,7 @@ test('standalone binding rejects partial/unknown domains before upgrade and pres
   for (const mutate of [r => delete r.providers['slp-pi-peer'], r => { r.providers['slp-future-peer'] = r.providers['slp-pi-peer']; }]) {
     const bad = structuredClone(original); mutate(bad); const bytes = json(bad); writeFileSync(receiptFile, bytes);
     const manifest = readJson(manifestFile); manifest.paseoBindingSha256 = hash(bytes); writeFileSync(manifestFile, json(manifest));
-    assert.throws(() => upgradePaseo(fakeSource(dir, `new-${Object.keys(bad.providers).length}`), join(dir, `invalid-${Object.keys(bad.providers).length}`), destination, true), /exact Codex3, legacy12, legacy15, previous18 or current21/);
+    assert.throws(() => upgradePaseo(fakeSource(dir, `new-${Object.keys(bad.providers).length}`), join(dir, `invalid-${Object.keys(bad.providers).length}`), destination, true), /Invalid standalone binding: exact/);
     assert.deepEqual(readFileSync(join(home, 'config.json')), rawBefore); assert.equal(readFileSync(receiptFile, 'utf8'), bytes);
   }
 });
@@ -487,7 +510,7 @@ test('an intact installation updates in place, preserving tuned settings', t => 
   assert.equal(readFileSync(join(destination, 'src/roles.md'), 'utf8'), 'v2');
   assert.equal(existsSync(join(destination, 'plugin/server/runtime/cli/monitor.ts')), false);
   const cfg = readJson(join(home, 'config.json'));
-  assert.equal(Object.keys(cfg.agents.providers).filter(id => id.startsWith('slp-')).length, 15);
+  assert.equal(Object.keys(cfg.agents.providers).filter(id => id.startsWith('slp-')).length, 18);
   assert.equal(cfg.daemon.agentProfiles[0].modeId, 'full-access');
   assert.equal(readJson(join(destination, 'paseo-binding.json')).configPath, join(home, 'config.json'));
   assert.equal(installPaseo(source2, destination, home, true).alreadyInstalled, true);
