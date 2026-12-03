@@ -545,3 +545,11 @@ mutations); a host send receipt for devin.
 - Rubric 3 judges turn-scoped obligations, including acknowledgment-only turns,
   without keyword filtering. Earlier synthetic evals are diagnostics, not
   calibration or a substitute for a live follow-up on real turns.
+# Current wake ownership
+
+Paseo core owns heartbeat and completion notifications. SLP supervision is
+record-only: legacy `notify` routes execute as `shadow`; the observer never
+sends agent prompts or polls delivery recipients. The historical notification
+delivery design below is retained as compatibility context, not active behavior.
+SLP policy must not arm parallel monitoring heartbeats or status schedules.
+

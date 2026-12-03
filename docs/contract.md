@@ -60,7 +60,7 @@ and dependency locks are supporting artifacts, not additional runtime owners.
 | src/delegation.md | Always-loaded Supervisor/Lead delegation core: required review-gate, parentage/placement and ambiguous-create invariants, with distinct managed-desk and ordinary/direct operating pointers. |
 | src/references/delegation-execution.md | Ordinary/Lean formation, preparation, manual host verification and uncertain-create recovery; managed task dispatch uses its own guarded path. |
 | src/references/orchestration.md | Lead's conditional topology, independent review/council, dependency and integration procedure. |
-| src/references/monitoring.md | Supervisor/Lead event observation, heartbeat ownership and bounded-task resource settlement. |
+| src/references/monitoring.md | Supervisor/Lead event observation, core-owned wakes and bounded-task resource settlement. |
 | src/references/report-records.md | Handback submission versus offline schema/evidence validation, claim/observation limits and settlement mirror/export/sink operation. |
 | src/references/governance.md | Supervisor scope, causal notebook, evidence-led failure investigation, authorized recovery, cross-project relay with source-repository provenance and cross-repository decision records, and policy evolution. |
 | src/references/peer-tactics.md | Conditional toolbox of fifteen optional tactics for briefs, follow-ups and corrections with an open anchoring/premise/challenge question; read only on need. A tactic grants no scope, write authority, seat or acceptance obligation, and REOPEN_REQUEST/DEPENDENCY_REQUEST/BLOCKED stay existing invariants. |

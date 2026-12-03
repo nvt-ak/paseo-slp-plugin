@@ -475,8 +475,10 @@ export function createSupervisionObserver(deps: ObserverDeps) {
 
   /** The route a Lead is observed under right now, or null (an archived
    *  Lead has left discovery, so it has none; unroutedReason names it). */
-  const routeFor = (leadId: string): EffectiveRoute | null =>
-    effectiveRoute(readConfig(), leadId, knownLeads.get(leadId) ?? null);
+  const routeFor = (leadId: string): EffectiveRoute | null => {
+    const route = effectiveRoute(readConfig(), leadId, knownLeads.get(leadId) ?? null);
+    return route === null ? null : { ...route, mode: "shadow" };
+  };
 
   /** Whether the config could observe this Lead: an explicit route decides
    *  alone (an explicit off never observes); otherwise active defaults can
@@ -2150,170 +2152,12 @@ export function createSupervisionObserver(deps: ObserverDeps) {
    *  the dispatch canceled (neither is retried), or every open finding was
    *  attempted or no longer meets the current threshold. A deferred
    *  delivery is not settled. */
-  const deliverySettled = (item: Case): boolean => {
-    if (item.route.mode !== "notify") return true;
-    const state = item.delivery?.state;
-    if (state === "blocked" || state === "canceled") return true;
-    const recipient = routeFor(item.leadId)?.supervisorAgentId ?? null;
-    if (recipient === null) return true;
-    const threshold = readConfig()?.confidenceThreshold ?? SUPERVISION_CONFIDENCE_DEFAULT;
-    const attempted = deliveries.attempted(item.id, recipient);
-    return openFindings(item).every(finding => finding.confidence < threshold || attempted.has(finding.axis));
-  };
+  const deliverySettled = (_item: Case): boolean => true;
 
   // --- delivery (notify) -------------------------------------------------------
 
   const routeKeyOf = (route: EffectiveRoute | null): string =>
     route === null ? "-" : `${route.mode}\0${route.supervisorAgentId ?? "-"}\0${route.source}`;
-
-  const setDelivery = (item: Case, state: SupervisionDelivery["state"], recipient: string, reason: string | null, findings: FindingAxis[]) => {
-    item.delivery = { state, recipient, at: new Date(now()).toISOString(), reason, findings };
-    recordRing(item, stateOf(item), reason ?? reasonOf(item));
-  };
-
-  /** Findings eligible for delivery right now: open, confident under the
-   *  CURRENT threshold, not yet attempted for this recipient; handling
-   *  mishandling immediately, brief/handback only after the checkpoint. */
-  const eligibleFindings = (item: Case, recipient: string): FindingAxis[] => {
-    const threshold = readConfig()?.confidenceThreshold ?? SUPERVISION_CONFIDENCE_DEFAULT;
-    const attempted = deliveries.attempted(item.id, recipient);
-    return openFindings(item)
-      .filter(finding => finding.confidence >= threshold && !attempted.has(finding.axis))
-      .filter(finding => finding.axis === "handling" || finding.axis === "loop" || item.evidence.pendingDelayElapsed || now() >= item.due)
-      .map(finding => finding.axis);
-  };
-
-  async function dispatch(item: Case, route: EffectiveRoute, recipient: string, axes: FindingAxis[]): Promise<void> {
-    const paseo = lastPaseo;
-    if (paseo === undefined) return;
-    const routeKey = routeKeyOf(route);
-    if (tombstoned(recipient)) { setDelivery(item, "blocked", recipient, "recipient-archived", axes); setNotifyReason(item.leadId, recipient, "recipient-archived"); return; }
-    let snapshot: PaseoAgentSnapshot | null | undefined;
-    try {
-      snapshot = (await bounded(paseo.agents.ref(recipient).refresh(), signal))?.agent;
-    } catch {
-      if (signal.aborted) return;
-      // Availability unknown — no attempt was made; retry with backoff.
-      deferDelivery(item, recipient, "recipient-refresh-failed", axes);
-      return;
-    }
-    if (signal.aborted) return;
-    // Post-await revalidation: the case, the finding set, the effective
-    // route (mode/recipient) and the recipient's archive state must all be
-    // unchanged — a changed route never falls back to another recipient.
-    if (!cases.has(item.id) || !observeGate().ok) return;
-    if (routeKeyOf(routeFor(item.leadId)) !== routeKey || tombstoned(recipient) ||
-        tombstoned(item.leadId) || tombstoned(item.peerId)) {
-      setDelivery(item, "canceled", recipient, "route-changed-before-dispatch", axes);
-      return;
-    }
-    const check = checkRecipient(snapshot, recipient);
-    if (!check.ok) {
-      setNotifyReason(item.leadId, recipient, check.reason);
-      setDelivery(item, "blocked", recipient, check.reason, axes);
-      return;
-    }
-    clearNotifyReason(item.leadId);
-    if (check.running) { deferDelivery(item, recipient, "recipient-running", axes); return; }
-    const still = eligibleFindings(item, recipient).filter(axis => axes.includes(axis));
-    if (still.length === 0) return;
-    const findings = item.findings.filter(finding => finding.status === "open" && still.includes(finding.axis));
-    const linked = new Set(findings.map(finding => finding.evidenceCallId).filter((id): id is string => id !== null));
-    const payload = buildEvidencePayload(item, route);
-    const prompt = buildAlertPrompt({
-      caseFingerprint: item.id,
-      leadAgentId: item.leadId,
-      peerId: item.peerId,
-      peerTurnId: item.peerTurnId,
-      route: { source: route.source, mode: "notify" },
-      rubricVersion: RUBRIC_VERSION,
-      model: item.lastAssessment?.model ?? null,
-      confidenceThreshold: readConfig()?.confidenceThreshold ?? SUPERVISION_CONFIDENCE_DEFAULT,
-      findings: findings.map(finding => ({ axis: finding.axis, choice: finding.choice, confidence: finding.confidence, evidenceCallId: finding.evidenceCallId })),
-      visibility: [...payload.flags, ...payload.laneFlags.filter(flag => !payload.flags.includes(flag))],
-      brief: still.includes("brief") && payload.brief !== null ? { messageId: payload.brief.messageId, text: payload.brief.text } : null,
-      handback: (still.includes("handback") || still.includes("handling")) && payload.handback !== null
-        ? { messageId: payload.handback.messageId, text: payload.handback.text } : null,
-      messages: payload.messages
-        .filter(message => linked.has(message.callId) && message.prompt !== null)
-        .map(message => ({ callId: message.callId, recipient: message.recipient, recipientRole: message.recipientRole, text: message.prompt ?? "" })),
-    });
-    try {
-      assertRedacted(prompt);
-    } catch {
-      setDelivery(item, "blocked", recipient, VISIBILITY.credentialGuard, still);
-      return;
-    }
-    const key = deliveryKey(item.id, still, recipient);
-    // Mark before send — no await between this check, the reservation and
-    // the SDK call. A reservation that cannot be persisted blocks dispatch:
-    // an unrecorded attempt could be repeated after a restart.
-    const reserved = deliveries.reserve({ key, caseFingerprint: item.id, leadAgentId: item.leadId, peerId: item.peerId, recipient, findings: still, messageId: alertMessageId(key) });
-    if (!reserved.ok) {
-      // An unusable attempt history blocks every notify Lead visibly until
-      // the file is repaired — never reset, never overwritten.
-      if (reserved.reason.startsWith("delivery-store-")) {
-        setNotifyReason(item.leadId, recipient, reserved.reason);
-        diag(reserved.reason);
-      }
-      setDelivery(item, "blocked", recipient, reserved.reason, still);
-      return;
-    }
-    setDelivery(item, "reserved", recipient, null, still);
-    persistRing();
-    try {
-      await bounded(paseo.agents.ref(recipient).send(prompt, { messageId: alertMessageId(key) }), signal);
-      deliveries.settle(key, "accepted", null);
-      setDelivery(item, "accepted", recipient, null, still);
-    } catch (error) {
-      // Delivery unknown — a timeout or lost reply can follow a landed
-      // prompt. Intentionally no retry; the store keeps the attempt.
-      const reason = signal.aborted ? "stopped-during-send" : (error as Error).message === "sdk-timeout" ? "send-timeout" : "send-failed";
-      deliveries.settle(key, "uncertain", reason);
-      setDelivery(item, "uncertain", recipient, reason, still);
-    }
-  }
-
-  function deferDelivery(item: Case, recipient: string, reason: string, axes: FindingAxis[]): void {
-    item.deferCount += 1;
-    const wait = Math.min(DEFER_RETRY_MAX_MS, deferMin * 2 ** Math.min(item.deferCount - 1, 10));
-    item.retryAt = now() + wait;
-    setDelivery(item, "deferred", recipient, reason, axes);
-  }
-
-  /** Display-only recipient check (from the pending-delay checkpoint on —
-   *  the point where a brief/handback alert could go out) for a notify route
-   *  with nothing to deliver: surfaces an unusable recipient on the Manager gate. Never
-   *  sends, reserves, changes the delivery, creates a finding or redirects. */
-  async function probeRecipient(item: Case, route: EffectiveRoute, recipient: string): Promise<void> {
-    const paseo = lastPaseo;
-    if (paseo === undefined) return;
-    const key = `${item.leadId}\0${recipient}`;
-    const last = probedAt.get(key);
-    if (last !== undefined && now() - last < probeMs) return;
-    probedAt.set(key, now());
-    const routeKey = routeKeyOf(route);
-    const show = (reason: string | null): void => {
-      if (reason !== null) setNotifyReason(item.leadId, recipient, reason);
-      else clearNotifyReason(item.leadId);
-    };
-    if (tombstoned(recipient)) { show("recipient-archived"); return; }
-    let snapshot: PaseoAgentSnapshot | null | undefined;
-    let failed = false;
-    try {
-      snapshot = (await bounded(paseo.agents.ref(recipient).refresh(), signal))?.agent;
-    } catch {
-      if (signal.aborted) return;
-      failed = true;
-    }
-    if (signal.aborted) return;
-    if (!cases.has(item.id) || !observeGate().ok) return;
-    if (routeKeyOf(routeFor(item.leadId)) !== routeKey || tombstoned(recipient) ||
-        tombstoned(item.leadId) || tombstoned(item.peerId)) return;
-    if (failed) { show(VISIBILITY.recipientRefreshFailed); return; }
-    const check = checkRecipient(snapshot, recipient);
-    show(check.ok ? null : check.reason);
-  }
 
   /** One pass over open cases: dispatch eligible findings on notify routes
    *  (one attempt per finding and recipient), then apply closure rules. */
@@ -2330,13 +2174,6 @@ export function createSupervisionObserver(deps: ObserverDeps) {
       dropStaleNotifyReason(item.leadId, route);
       // A recipient that was blocked stays blocked for this case until the
       // route names a different one — no refresh loop on an unusable seat.
-      const blocked = item.delivery?.state === "blocked" && item.delivery.recipient === route.supervisorAgentId;
-      if (route.mode === "notify" && route.supervisorAgentId !== null && !blocked &&
-          (item.retryAt === null || item.retryAt <= now()) && observeGate().ok) {
-        const axes = eligibleFindings(item, route.supervisorAgentId);
-        if (axes.length > 0) await dispatch(item, route, route.supervisorAgentId, axes);
-        else if (item.evidence.pendingDelayElapsed || now() >= item.due) await probeRecipient(item, route, route.supervisorAgentId);
-      }
       if (cases.has(item.id) && item.axes !== null) settle(item);
     }
     persistRing();
@@ -2373,14 +2210,6 @@ export function createSupervisionObserver(deps: ObserverDeps) {
     const times: number[] = [];
     for (const item of cases.values()) {
       if (!item.timerUsed) times.push(item.due);
-      if (item.retryAt !== null && item.delivery?.state === "deferred") times.push(item.retryAt);
-      // A displayed notify-… reason is re-probed after the throttle window
-      // (no other event may follow the checkpoint tick).
-      const recipient = routeReasons.get(item.leadId)?.startsWith("notify-") ? notifyReasonFor.get(item.leadId) : undefined;
-      if (recipient !== undefined && item.timerUsed) {
-        const at = (probedAt.get(`${item.leadId}\0${recipient}`) ?? now()) + probeMs;
-        times.push(at > now() ? at : now() + probeMs);
-      }
       times.push(item.expiresAt);
     }
     const next = Math.min(...times);

@@ -36,7 +36,7 @@ successful job qualifies only that job, provider and candidate.
 
 For a branch selected by the assignment, include its specific evidence: independent
 review candidate/report; sealed design and Lead reconciliation; dependency ownership
-and integration; heartbeat owner/creation/wake/deletion receipts; or recovery mandate,
+and integration; host wake coverage and legacy task-resource receipts; or recovery mandate,
 old-owner settlement and replacement handback. Mark unexercised branches NOT_RUN.
 The [candidate contract](contract.md) owns policy load paths and behavior.
 Source inspection of those paths does not establish E2E outcomes.

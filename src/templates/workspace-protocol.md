@@ -77,9 +77,9 @@ Lead type. One Lead is default; split only for authority/capacity under a Human
 formation mandate. External intake tools/credentials/polling belong to the
 harness; existing desk tools keep their own reservations, pins and evidence.
 Use installed task-execution.md for operation instead of duplicate ledgers;
-ordinary/Lean routes retain their direct-launch verification. Short work with adequate notifications
-needs no heartbeat; gaps/long work may call for a bounded fallback under
-installed monitoring.md, with task-specific owner/cadence/expiry/stop.
+ordinary/Lean routes retain their direct-launch verification. Paseo core owns
+heartbeat and completion wakes. Do not create a parallel monitoring heartbeat,
+status schedule or notification loop; report host coverage gaps instead.
 
 | Field | Decision |
 |---|---|

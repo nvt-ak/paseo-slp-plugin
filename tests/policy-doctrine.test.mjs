@@ -243,11 +243,12 @@ test('unsupported stop, quiescence, cold succession and Human principal remain e
   pins(orchestration, /After acceptance, Delivery, closed rework and resource reconciliation.*archive settled Peers through authorized host controls/);
 });
 
-test('monitoring stays event-first with bounded owned wakes and no guessed cleanup', () => {
+test('monitoring delegates wakes to core without parallel heartbeat or guessed cleanup', () => {
   pins(monitoring, /If timeline access fails.*provider unregistered or CLI cannot reach the daemon home.*record the gap.*host's get_agent_activity.*read-only.*daemon home's agent records.*permitted evidence.*do not probe CLI subcommands/,
     /notifyOnFinish=true/,
-    /bounded fallback for gaps in event coverage/,
-    /Each heartbeat owner deletes its recorded task heartbeat and records the receipt/,
+    /Paseo core owns heartbeat scheduling and completion notifications/,
+    /SLP must not create, renew or replace monitoring heartbeats/,
+    /Do not delete or replace core-owned resources/,
     /missing authorized controls leave unknown settlement without a new work prompt/);
   pins('src/common.md', /When only armed events remain and no local action is useful, end the turn with text/);
 });
@@ -261,7 +262,7 @@ test('one-way reports suppress reciprocal finish wakes and preserve delegated wo
     /Reports, handbacks, dependency requests and decision relays use send_agent_prompt with notifyOnFinish=false/,
     /omission can subscribe you to your parent/,
     /Unchanged finish notifications need no repeated reminder or agent prompt/,
-    /Human instructions, actionable reports, bounded heartbeat and permission\/error wakes remain operative/);
+    /Human instructions, actionable reports and permission\/error wakes remain operative/);
   assert.doesNotMatch(read(monitoring), /Use notifyOnFinish=true on create\/follow-up\./);
   // The relay exception must fit the file's preceding whitespace-word budget.
   assert.ok(raw(monitoring).trim().split(/\s+/u).length <= 910);
@@ -275,11 +276,11 @@ test('Lead pushes Lead-level state; Supervisor checks objective continuity on ev
     /inspect Lead, not each Peer/,
     /Each wake, before answering\/relaying, confirm each wait blocking the Human objective has a live owner\/wake path from Lead-level activity, not reported status/,
     /Take stalls\/waits within your authority to Human with options/,
-    /arm a bounded Lead-level heartbeat under monitoring.md/);
+    /Paseo core owns wakes; do not arm a parallel heartbeat/);
   pins(monitoring, /no material delta and a live objective need no intervention/,
     /Peer→Lead and assigned Lead→Supervisor use pinned routes/,
     /Report material decisions, assumptions, ambiguity, blockers, failures and stable candidates with evidence and attention needed/);
-  pins(protocol, /arms one Lead-level fallback heartbeat.*intermediate reports keep it, and it is deleted at Lead handback, Human stop or reassignment/);
+  pins(protocol, /Paseo core owns heartbeat and completion wakes.*must not create a parallel monitoring heartbeat/);
 });
 
 test('governance owns evidence-led investigation, bounded contact and authorized cross-project relay', () => {

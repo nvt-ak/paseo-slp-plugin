@@ -50,6 +50,7 @@ gap. Use evidence, never a guessed recipient or parent.
 Prefer notifications; inspect evidence, avoid polling. Reports/relays use
 send_agent_prompt with notifyOnFinish=false. Never ACK unchanged notifications.
 Events/heartbeats grant attention, not authority/proof.
+Paseo core owns wakes; never create parallel monitoring heartbeats or status schedules.
 Handle tool-call errors by class, and never repeat an unchanged failed request
 without new evidence. For schema or validation rejection, refresh the exposed
 schema and correct the request once. For permission rejection, obtain the

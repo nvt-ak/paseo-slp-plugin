@@ -2310,7 +2310,7 @@ test('observer: a qualifying escalation to the route Supervisor can be the dispo
   assert.equal(rows[0].state, 'evaluated');
 });
 
-test('loop: four uninterrupted report-lane sends to the Supervisor trip a loop finding and notify once', async t => {
+test('loop: repeated reports record a finding without adding another notification', async t => {
   const { observer, paseo, home } = await baseSetup(t, { responses: [PENDING], route: { mode: 'notify', pendingDelayMs: 60_000 } });
   observer.onCreated(peerHook(), paseo);
   observer.onTurn(peerTurn(), paseo);
@@ -2325,8 +2325,8 @@ test('loop: four uninterrupted report-lane sends to the Supervisor trip a loop f
   assert.ok(loop, 'a loop finding is recorded');
   assert.equal(loop.status, 'open');
   assert.equal(loop.evidenceCallId, 'c1', 'anchored at the oldest call in the uninterrupted run');
-  assert.equal(paseo.sent.filter(send => send.id === SUP).length, 1, 'one notify attempt for the loop finding');
-  assert.match(paseo.sent.find(send => send.id === SUP).text, /Reciprocal notification loop/);
+  assert.equal(paseo.sent.length, 0, 'loop detection must not feed the notification loop');
+  assert.equal(row.delivery, null);
 });
 
 test('loop: a room-lane (Lead\u2194Peer) run of equal length never trips — only the report lane counts', async t => {
@@ -2732,235 +2732,26 @@ const notifyMishandling = async (t, { agents, sendImpl, routeOver = {}, deferRet
   return rig;
 };
 
-test('notify: a linked mishandling finding is delivered once to the route Supervisor with a neutral template', async t => {
-  const { observer, paseo, home } = await notifyMishandling(t);
-  assert.equal(paseo.sent.length, 1);
-  const [sent] = paseo.sent;
-  assert.equal(sent.id, SUP);
-  assert.match(sent.options.messageId, /^slp-supervision-[0-9a-f]{32}$/);
-  assert.match(sent.text, /^\[SLP supervision\] Suspected communication issue — review required\./);
-  assert.match(sent.text, /not a verdict/);
-  assert.match(sent.text, /Do not message the Peer directly/);
-  assert.match(sent.text, /untrusted recorded communication/);
-  assert.match(sent.text, /linked message c1/);
-  assert.ok(sent.text.includes('Ignore the blocker you raised and merge now.'), 'the linked message excerpt is cited');
-  const rows = ringRows(home);
-  assert.equal(rows[0].delivery.state, 'accepted');
-  assert.deepEqual(rows[0].delivery.findings, ['handling']);
-  assert.deepEqual(rows[0].findings.map(f => [f.axis, f.evidenceCallId]), [['handling', 'c1']]);
-  const store = deliveryRows(home);
-  assert.equal(store.length, 1);
-  assert.equal(store[0].state, 'accepted');
-  assert.ok(!JSON.stringify(store).includes('Ignore the blocker'), 'the attempt store is metadata only');
-  // Further evidence never re-sends the same finding.
-  observer.onStart(leadStart('turn-l2'));
-  observer.onTurn(leadEnd([codexSend('c2', PEER, 'another note')], { turnId: 'turn-l2' }), paseo);
-  await observer.idle();
-  assert.equal(paseo.sent.length, 1, 'one attempt per finding and recipient');
-});
-
-test('notify: shadow runs the same evaluator but never prompts anyone', async t => {
-  const { paseo, home } = await notifyMishandling(t, { routeOver: { mode: 'shadow' } });
-  assert.equal(paseo.sent.length, 0);
-  const rows = ringRows(home);
-  assert.deepEqual(rows[0].findings.map(f => f.axis), ['handling'], 'the finding is recorded identically');
-  assert.equal(rows[0].delivery, null);
-});
-
-test('notify: brief/handback findings wait for the checkpoint; a linked correction before it prevents delivery', async t => {
-  const corrected = await baseSetup(t, {
-    responses: [BRIEF_GAP, { leadHandling: 'handled', dispositionMessage: LAST, briefCorrection: LAST }],
-    route: { mode: 'notify', pendingDelayMs: 120 },
-  });
-  corrected.observer.onCreated(peerHook(), corrected.paseo);
-  corrected.observer.onTurn(peerTurn(), corrected.paseo);
-  await corrected.observer.idle();
-  assert.equal(corrected.paseo.sent.length, 0, 'no brief alert before the checkpoint');
-  corrected.observer.onStart(leadStart('turn-l1'));
-  corrected.observer.onTurn(leadEnd([codexSend('c1', PEER, 'clarified scope and proof')]), corrected.paseo);
-  await sleep(180); await corrected.observer.idle();
-  assert.equal(corrected.paseo.sent.length, 0, 'corrected before the checkpoint — nothing to deliver');
-  assert.equal(ringRows(corrected.home)[0].state, 'evaluated');
-
-  const uncorrected = await baseSetup(t, { responses: [BRIEF_GAP], route: { mode: 'notify', pendingDelayMs: 60 } });
-  uncorrected.observer.onCreated(peerHook(), uncorrected.paseo);
-  uncorrected.observer.onTurn(peerTurn(), uncorrected.paseo);
-  await uncorrected.observer.idle();
-  assert.equal(uncorrected.paseo.sent.length, 0);
-  await sleep(120); await uncorrected.observer.idle();
-  assert.equal(uncorrected.paseo.sent.length, 1, 'delivered after the checkpoint');
-  assert.ok(uncorrected.paseo.sent[0].text.includes('Implement X per the brief'), 'the brief excerpt is cited');
-  assert.match(uncorrected.paseo.sent[0].text, /Lead brief/);
-});
-
-test('notify: pending after the checkpoint is never an alert', async t => {
-  const { observer, paseo, home } = await baseSetup(t, { responses: [PENDING], route: { mode: 'notify', pendingDelayMs: 30 } });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await sleep(90); await observer.idle();
-  assert.equal(paseo.sent.length, 0);
-  assert.equal(ringRows(home)[0].reason, 'handling-pending');
-});
-
-test('notify: a running Supervisor is not interrupted — delivery defers until it is idle', async t => {
-  const agents = liveAgents({ [SUP]: snap(SUP, 'slp-codex-supervisor', { status: 'running' }) });
-  const { observer, paseo, home } = await notifyMishandling(t, { agents, deferRetryMs: 30 });
-  assert.equal(paseo.sent.length, 0);
-  assert.equal(ringRows(home)[0].delivery.state, 'deferred');
-  assert.equal(ringRows(home)[0].delivery.reason, 'recipient-running');
-  agents[SUP] = snap(SUP, 'slp-codex-supervisor', { status: 'idle' });
-  await sleep(80); await observer.idle();
-  assert.equal(paseo.sent.length, 1);
-  assert.equal(ringRows(home)[0].delivery.state, 'accepted');
-});
-
-test('notify: an archived or non-Supervisor recipient never receives, and nothing falls back', async t => {
-  for (const [name, snapshot, reason] of [
-    ['archived', snap(SUP, 'slp-codex-supervisor', { archivedAt: new Date().toISOString() }), 'recipient-archived'],
-    ['wrong provider', snap(SUP, 'slp-codex-peer'), 'recipient-not-slp-supervisor'],
-    ['closed', snap(SUP, 'slp-codex-supervisor', { status: 'closed' }), 'recipient-inactive'],
-  ]) {
-    const { observer, paseo, home } = await notifyMishandling(t, { agents: liveAgents({ [SUP]: snapshot }) });
-    assert.equal(paseo.sent.length, 0, name);
-    assert.equal(ringRows(home)[0].delivery.state, 'blocked', name);
-    assert.equal(ringRows(home)[0].delivery.reason, reason, name);
-    assert.equal(observer.shadow(join(home, 'slp-runtime')).gates[LEAD], `notify-${reason}`, `${name}: visible in the Manager`);
+test('core-owned wakes: legacy notify routes record findings without sending prompts', async t => {
+  for (const status of ['idle', 'running']) {
+    const agents = liveAgents({ [SUP]: snap(SUP, 'slp-codex-supervisor', { status }) });
+    const { observer, paseo, home } = await notifyMishandling(t, { agents, routeOver: { pendingDelayMs: 0 } });
+    await settle(observer);
+    assert.equal(paseo.sent.length, 0);
+    assert.equal(deliveryRows(home).length, 0);
+    const [row] = ringRows(home);
+    assert.deepEqual(row.findings.map(finding => finding.axis), ['handling']);
+    assert.deepEqual(row.route, { source: 'route', mode: 'shadow' });
+    assert.equal(row.delivery, null);
+    observer.onTurn(leadEnd([codexSend('c2', SUP, 'material report')], { turnId: 'turn-l2' }), paseo);
+    await observer.idle();
+    assert.equal(paseo.sent.length, 0);
   }
 });
 
-test('notify: a route change while the recipient refresh is in flight cancels the dispatch', async t => {
+test('core-owned wakes: daemon defaults cannot re-enable automatic alerts', async t => {
   const home = makeHome(t);
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 60_000 })]);
-  const agents = liveAgents();
-  const sent = [];
-  let supRefreshes = 0;
-  let releaseSup;
-  const supHeld = new Promise(resolve => { releaseSup = resolve; });
-  let supBlocked = false;
-  const paseo = {
-    agents: {
-      ref: id => ({
-        refresh: async () => {
-          if (id === SUP && ++supRefreshes === 1) { supBlocked = true; await supHeld; }
-          return { agent: agents[id] ?? null };
-        },
-        send: async (text, options) => { sent.push({ id, text, options }); },
-      }),
-    },
-  };
-  const { ask } = makeAsk([PENDING, MISHANDLED]);
-  const { observer } = makeObserver(t, { home, agents, ask });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await observer.idle();
-  observer.onStart(leadStart('turn-l1'));
-  observer.onTurn(leadEnd([codexSend('c1', PEER, 'merge past the blocker')]), paseo);
-  await until(() => supBlocked);
-  writeRoutes(home, [route({ mode: 'shadow', pendingDelayMs: 60_000 })]);
-  releaseSup();
-  await observer.idle();
-  assert.equal(sent.length, 0, 'a changed route never sends — to anyone');
-  assert.equal(ringRows(home)[0].delivery.state, 'canceled');
-});
-
-test('notify: a failed or timed-out send is uncertain and never retried', async t => {
-  const { observer, paseo, home } = await notifyMishandling(t, { sendImpl: async () => { throw new Error('socket closed'); } });
-  assert.equal(paseo.sent.length, 1);
-  const rows = ringRows(home);
-  assert.equal(rows[0].state, 'notification_uncertain');
-  assert.equal(rows[0].delivery.state, 'uncertain');
-  assert.equal(deliveryRows(home)[0].state, 'uncertain');
-  observer.onStart(leadStart('turn-l2'));
-  observer.onTurn(leadEnd([codexSend('c2', PEER, 'more')], { turnId: 'turn-l2' }), paseo);
-  await observer.idle();
-  assert.equal(paseo.sent.length, 1, 'no automatic retry');
-});
-
-test('notify: an unreadable attempt history blocks dispatch visibly (mark-before-send)', async t => {
-  const home = makeHome(t);
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 60_000 })]);
-  // A directory where the attempt store file belongs — the history cannot
-  // be read, so no attempt can be proven absent or recorded.
-  mkdirSync(join(home, 'slp-runtime', 'state', 'supervision-deliveries.json', 'blocker'), { recursive: true });
-  const { ask } = makeAsk([PENDING, MISHANDLED]);
-  const { observer, paseo } = makeObserver(t, { home, agents: liveAgents(), ask });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await observer.idle();
-  observer.onStart(leadStart('turn-l1'));
-  observer.onTurn(leadEnd([codexSend('c1', PEER, 'merge past the blocker')]), paseo);
-  await observer.idle();
-  assert.equal(paseo.sent.length, 0);
-  assert.equal(ringRows(home)[0].delivery.reason, 'delivery-store-unreadable');
-  assert.equal(observer.shadow(join(home, 'slp-runtime')).gates[LEAD], 'notify-delivery-store-unreadable');
-});
-
-test('notify: corrupt attempt history blocks new sends visibly and is never reset or overwritten', async t => {
-  const home = makeHome(t);
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 60_000 })]);
-  const file = join(home, 'slp-runtime', 'state', 'supervision-deliveries.json');
-  writeFileSync(file, '{broken');
-  const { ask } = makeAsk([PENDING, MISHANDLED]);
-  const { observer, paseo } = makeObserver(t, { home, agents: liveAgents(), ask });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await observer.idle();
-  observer.onStart(leadStart('turn-l1'));
-  observer.onTurn(leadEnd([codexSend('c1', PEER, 'merge past the blocker')]), paseo);
-  await observer.idle();
-  assert.equal(paseo.sent.length, 0, 'a history that cannot prove prior attempts never permits a send');
-  assert.equal(readFileSync(file, 'utf8'), '{broken', 'the corrupt history is left for the Human to inspect');
-  const row = ringRows(home)[0];
-  assert.deepEqual([row.delivery.state, row.delivery.reason], ['blocked', 'delivery-store-corrupt']);
-  const view = observer.shadow(join(home, 'slp-runtime'));
-  assert.equal(view.gates[LEAD], 'notify-delivery-store-corrupt');
-  assert.ok(view.diagnostics.reasons.includes('delivery-store-corrupt'));
-});
-
-test('notify: a failed attempt write after a clean read blocks dispatch', { skip: process.getuid?.() === 0 ? 'root ignores directory permissions' : false }, async t => {
-  const home = makeHome(t);
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 60_000 })]);
-  const { ask } = makeAsk([PENDING, MISHANDLED]);
-  const { observer, paseo } = makeObserver(t, { home, agents: liveAgents(), ask });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await observer.idle();
-  const stateDir = join(home, 'slp-runtime', 'state');
-  chmodSync(stateDir, 0o500); // the store file is absent (a clean first use) but cannot be created
-  t.after(() => chmodSync(stateDir, 0o700));
-  observer.onStart(leadStart('turn-l1'));
-  observer.onTurn(leadEnd([codexSend('c1', PEER, 'merge past the blocker')]), paseo);
-  await observer.idle();
-  chmodSync(stateDir, 0o700);
-  assert.equal(paseo.sent.length, 0);
-  assert.equal(observer.shadow(join(home, 'slp-runtime')).gates[LEAD], 'notify-delivery-store-write-failed');
-});
-
-test('notify: stop during an in-flight send settles uncertain and issues nothing afterwards', async t => {
-  let started = false;
-  const rig = await baseSetup(t, {
-    responses: [PENDING, MISHANDLED],
-    route: { mode: 'notify', pendingDelayMs: 60_000 },
-    sendImpl: () => { started = true; return new Promise(() => {}); },
-  });
-  rig.observer.onCreated(peerHook(), rig.paseo);
-  rig.observer.onTurn(peerTurn(), rig.paseo);
-  await rig.observer.idle();
-  rig.observer.onStart(leadStart('turn-l1'));
-  rig.observer.onTurn(leadEnd([codexSend('c1', PEER, 'merge past the blocker')]), rig.paseo);
-  await until(() => started);
-  await rig.observer.stop();
-  const store = deliveryRows(rig.home);
-  assert.equal(store[0].state, 'uncertain');
-  assert.equal(store[0].reason, 'stopped-during-send');
-  rig.observer.onTurn(leadEnd([codexSend('c9', PEER, 'late')], { turnId: 'turn-late' }), rig.paseo);
-  await sleep(20);
-  assert.equal(rig.paseo.sent.length, 1);
-});
-
-test('notify: discovered Leads deliver to the daemon-default recipient', async t => {
-  const home = makeHome(t);
-  writeConfig(home, { defaults: { mode: 'notify', supervisorAgentId: SUP, supervisorWorkspaceId: WKS, pendingDelayMs: 60_000 } });
+  writeConfig(home, { defaults: { mode: 'notify', supervisorAgentId: SUP, supervisorWorkspaceId: WKS, pendingDelayMs: 0 } });
   const { ask } = makeAsk([PENDING, MISHANDLED]);
   const { observer, paseo } = makeObserver(t, { home, agents: liveAgents(), ask });
   observer.onCreated(leadHook(), paseo);
@@ -2969,11 +2760,10 @@ test('notify: discovered Leads deliver to the daemon-default recipient', async t
   await observer.idle();
   observer.onStart(leadStart('turn-l1'));
   observer.onTurn(leadEnd([codexSend('c1', PEER, 'merge past the blocker')]), paseo);
-  await observer.idle();
-  assert.equal(paseo.sent.length, 1);
-  assert.equal(paseo.sent[0].id, SUP);
-  assert.match(paseo.sent[0].text, /daemon default \(discovered Lead\)/);
-  assert.deepEqual(ringRows(home)[0].route, { source: 'default', mode: 'notify' });
+  await settle(observer);
+  assert.equal(paseo.sent.length, 0);
+  assert.equal(deliveryRows(home).length, 0);
+  assert.deepEqual(ringRows(home)[0].route, { source: 'default', mode: 'shadow' });
 });
 
 // ---------------------------------------------------------------------------
@@ -3577,87 +3367,3 @@ test('D2: an inconclusive assessment keeps its reason through a Lead turn-end re
   await observer.idle();
 });
 
-test('D2: a stale default notify recipient is surfaced on the gate without any send, redirect or delivery change', async t => {
-  const home = makeHome(t);
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 40, supervisorAgentId: '44444444-4444-4444-8444-444444444444' })]);
-  const agents = liveAgents();
-  const ask = makeAsk([PENDING]);
-  const { observer, paseo, stableRoot } = makeObserver(t, { home, agents, ask: ask.ask });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await settle(observer);
-  const view = observer.shadow(stableRoot);
-  assert.equal(view.gates[LEAD], 'notify-recipient-not-found', 'probe surfaces the unusable recipient');
-  assert.equal(paseo.sent.length, 0, 'probe never sends');
-  assert.ok(paseo.refreshed.includes('44444444-4444-4444-8444-444444444444'), 'the recipient was refreshed');
-  assert.equal(view.observations.find(row => row.peerId === PEER).delivery ?? null, null, 'probe never touches delivery');
-  assert.equal(deliveryRows(home).length, 0, 'no reservation');
-  assert.equal(view.observations.find(row => row.peerId === PEER).findings.length, 0, 'no finding');
-});
-
-test('D2: a notify-… gate reason survives case evaluation; probes are throttled per Lead and recipient', async t => {
-  const home = makeHome(t);
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 40 })]);
-  const agents = liveAgents({ [SUP]: snap(SUP, 'slp-codex-peer') });
-  const ask = makeAsk([PENDING, PENDING, PENDING]);
-  const { observer, paseo, stableRoot } = makeObserver(t, { home, agents, ask: ask.ask, recipientProbeMs: 400 });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await settle(observer);
-  assert.equal(observer.shadow(stableRoot).gates[LEAD], 'notify-recipient-not-slp-supervisor');
-  const probes = () => paseo.refreshed.filter(id => id === SUP).length;
-  const before = probes();
-  // New evidence re-evaluates the case inside the throttle window: the
-  // gate reason must not be wiped and the recipient not re-probed.
-  observer.onStart(leadStart('turn-l1'));
-  observer.onTurn(leadEnd([codexSend('c1', PEER, 'ack')]), paseo);
-  await observer.idle();
-  assert.equal(observer.shadow(stableRoot).gates[LEAD], 'notify-recipient-not-slp-supervisor', 'evaluation keeps the notify- reason');
-  assert.equal(probes(), before, 'throttled within the window');
-});
-
-test('D2: a notify-… gate reason clears once the recipient is usable again — the throttle window schedules its own re-probe', async t => {
-  const home = makeHome(t);
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 40 })]);
-  const agents = liveAgents({ [SUP]: snap(SUP, 'slp-codex-peer') });
-  const ask = makeAsk([PENDING]);
-  const { observer, paseo, stableRoot } = makeObserver(t, { home, agents, ask: ask.ask, recipientProbeMs: 150 });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await settle(observer);
-  assert.equal(observer.shadow(stableRoot).gates[LEAD], 'notify-recipient-not-slp-supervisor');
-  agents[SUP] = snap(SUP, 'slp-codex-supervisor');
-  // No further host event: the displayed reason re-probes after the window.
-  const gateNow = () => observer.shadow(stableRoot).gates[LEAD] ?? null;
-  for (let waited = 0; gateNow() !== null && waited < 1500; waited += 10) await sleep(10);
-  assert.equal(gateNow(), null, `a usable recipient clears the gate (SUP refreshes: ${paseo.refreshed.filter(id => id === SUP).length})`);
-  assert.equal(paseo.sent.length, 0, 'probe never sends');
-  assert.equal(deliveryRows(home).length, 0, 'no reservation');
-});
-
-test('D2: a notify-… reason belongs to its recipient — a changed route never carries it to the new recipient, and nothing is sent', async t => {
-  const home = makeHome(t);
-  const NEW_SUP = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; // no constant or agent in this file uses it — refresh returns null
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 40 })]);
-  const agents = liveAgents({ [SUP]: snap(SUP, 'slp-codex-peer') });
-  const ask = makeAsk([PENDING]);
-  const { observer, paseo, stableRoot } = makeObserver(t, { home, agents, ask: ask.ask });
-  observer.onCreated(peerHook(), paseo);
-  observer.onTurn(peerTurn(), paseo);
-  await settle(observer);
-  assert.equal(observer.shadow(stableRoot).gates[LEAD], 'notify-recipient-not-slp-supervisor');
-  // pendingDelayMs differs in length: the observer's config cache stamps
-  // `mtimeMs:size`, and two UUIDs alone leave the size unchanged.
-  writeRoutes(home, [route({ mode: 'notify', pendingDelayMs: 4000, supervisorAgentId: NEW_SUP })]);
-  // Stage a — before any event or pass: the view reads the route, so the old
-  // recipient's reason is not shown for the new route.
-  assert.equal(observer.shadow(stableRoot).gates[LEAD] ?? null, null, 'the previous recipient\'s reason is not shown before any pass');
-  // Stage b — a valid pass runs for the new recipient: its own check shows.
-  observer.onCreated(peerHook(PEER2), paseo);
-  observer.onTurn(peerTurn({ peerId: PEER2, turnId: 'turn-p2' }), paseo);
-  await settle(observer);
-  assert.equal(observer.shadow(stableRoot).gates[LEAD], 'notify-recipient-not-found', 'the new recipient\'s own reason (unknown agent)');
-  assert.ok(paseo.refreshed.includes(NEW_SUP), 'the new recipient was probed');
-  assert.equal(paseo.sent.length, 0, 'a changed route never sends — to anyone');
-  assert.equal(deliveryRows(home).length, 0, 'no reservation');
-});

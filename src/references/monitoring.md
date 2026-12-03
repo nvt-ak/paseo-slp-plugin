@@ -8,7 +8,7 @@ for signal candidates, not verdicts or live turns.
 
 Record task/project, observer/Lead IDs, scope, baseline resources, evidence
 cursor/checkpoint and report route. Discover available tools: finish wakes,
-timeline/report access, heartbeat controls and cross-session reports are
+timeline/report access and cross-session reports are
 separate capabilities. For managed tasks consume their bound attempt/effect receipts; for direct
 formation verify actual parent/workspace/report route under delegation-execution.md.
 Record unexposed metadata and retain the assigned recipient.
@@ -28,42 +28,25 @@ Peer→Lead and assigned Lead→Supervisor use pinned routes.
 Report material decisions, assumptions, ambiguity, blockers, failures and stable
 candidates with evidence and attention needed. Informational reports need no ACK.
 Unchanged finish notifications need no repeated reminder or agent prompt.
-Human instructions, actionable reports, bounded heartbeat and permission/error
+Human instructions, actionable reports and permission/error
 wakes remain operative.
 
 Without a semantic event bridge, record the coverage gap: finish callbacks
-do not prove mid-task detection. Use explicit material reports and a
-justified fallback wake within authority. No authorized path meeting the
-observation need makes dependent work BLOCKED.
+do not prove mid-task detection. Use explicit material reports within authority.
+Do not add a second wake path to compensate for host capability gaps.
 
-## Heartbeat safety net
+## Host-owned wakes
 
-Choose a bounded fallback for gaps in event coverage only when the
-protocol/assignment calls for it. Short work with adequate events needs none.
-Duration/risk/coverage determine cadence, timezone, expiry/run limits and
-owner; no universal interval applies. When periodic coverage is selected,
-arm the bounded task-local wake before ending with delegated work outstanding
-and delete it when the needed report arrives.
-
-Discover create_heartbeat in the agent-scoped session; rejection is a
-capability gap, allowing finish/mailbox wakes within authority or BLOCKED.
-Check the existing task receipt to avoid duplicates. Record returned ID,
-owner, task, cadence, expiry and stop condition durably. Its prompt names
-agents/task and the live checkpoint/state path to read, not embedded stale
-state; ask for material delta, evidence and authorized escalation.
-It grants no implementation or post-stop revival.
-On each wake, inspect once, advance the checkpoint for new evidence and
+Paseo core owns heartbeat scheduling and completion notifications. SLP must
+not create, renew or replace monitoring heartbeats, recurring status schedules
+or notification subscriptions to duplicate those host mechanisms. A missing
+host wake is a capability gap to report, not permission to build a fallback.
+On each host wake, inspect once, advance the checkpoint for new evidence and
 return to event waiting; no material delta and a live objective need no
-intervention.
-
-Use discovered delete_heartbeat({id}); assume no list/update API. Retain
-receipts across recovery. For cadence changes, confirm deletion before a
-replacement. Missing receipt/control is a settlement gap. A create_schedule
-launches fresh sessions rather than waking this observer: use only for
-separately assigned recurring work after verifying role loading, placement,
-parentage/settings, and retain IDs/stop conditions. A periodic sweep, when
-chosen, is one bounded owner-map/timeline pass outside a status loop; the
-heartbeat stays a safety net.
+intervention. Do not ACK, echo or relay an unchanged wake. A wake grants no
+implementation authority or post-stop revival. Separately assigned recurring
+business work is not a monitoring fallback; use the host's supported controls
+only within that explicit assignment.
 
 ## Signal and intervention
 
@@ -103,8 +86,9 @@ rows under task-execution.md, rather than duplicate receipt bookkeeping.
 Account separately for resources outside that ledger and proof gaps it retains.
 
 Apply common policy on Human stop: no new work/follow-up/cleanup agents.
-Each heartbeat owner deletes its recorded task heartbeat and records the
-receipt. Arrange another owner's cleanup during normal handback; after stop,
+Do not delete or replace core-owned resources. Reconcile legacy task-owned
+heartbeat receipts only through authorized host controls; never recreate them.
+Arrange another owner's cleanup during normal handback; after stop,
 missing authorized controls leave unknown settlement without a new work prompt.
 Expiry evidence alone proves no expiration. Stop owned schedules/other
 resources only through authorized discovered controls, preserving baseline

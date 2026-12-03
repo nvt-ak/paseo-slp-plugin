@@ -23,8 +23,8 @@ workspace and Git deltas; scan monitoring's signals. Lead pushes Lead-level stat
 inspect Lead, not each Peer. Each wake, before answering/relaying, confirm each
 wait blocking the Human objective has a live owner/wake path from Lead-level
 activity, not reported status. Take stalls/waits within your authority to Human
-with options. If Lead may stay silent with outstanding work, arm a bounded
-Lead-level heartbeat under monitoring.md.
+with options. Paseo core owns wakes; do not arm a parallel heartbeat or
+repeat unchanged notifications. Report missing host coverage under monitoring.md.
 
 Address Lead unless Human grants recovery contact with a named Peer. Keep contact
 bounded; reconcile evidence/proposed changes into Lead's shared state before

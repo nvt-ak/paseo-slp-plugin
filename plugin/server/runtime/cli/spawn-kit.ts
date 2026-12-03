@@ -25,8 +25,6 @@ const orchestratingTools = [
   'list_agents(includeArchived?: boolean, cwd?: string, sinceHours?: integer, statuses?: string[], limit?: integer)',
   'get_agent_status(agentId: string)',
   'get_agent_activity(agentId: string, limit?: number)',
-  'create_heartbeat(prompt: string, cron: string, timezone?: string, name?: string, maxRuns?: integer, expiresIn?: string)',
-  'delete_heartbeat(id: string)',
   'cancel_agent(agentId: string)',
 ];
 

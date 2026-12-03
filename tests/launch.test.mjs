@@ -112,7 +112,7 @@ test('spawnKit carries role-scoped approximate MCP tool signatures', t => {
   const { dir, installed } = fixture(t);
   const orchestrating = ['slp_seat_create', 'slp_seat_create', 'slp_task_deliver', 'slp_task_get', 'slp_operation_get', 'create_agent', 'send_agent_prompt', 'create_workspace', 'list_workspaces',
     'list_providers', 'list_profiles', 'list_agents', 'get_agent_status', 'get_agent_activity',
-    'create_heartbeat', 'delete_heartbeat', 'cancel_agent'];
+    'cancel_agent'];
   for (const role of ['supervisor', 'lead']) {
     const plan = launchPlan(installed, { ...request, repository: dir, role, binding: piBinding });
     assert.match(plan.spawnKit.note, /approximate; consult the specific live schema for unfamiliar parameters or a mismatch/);
@@ -321,7 +321,7 @@ test('the prompt carrier is dropped only when the target wrapper provably inject
   const live = launchPlan(installed, { ...request, repository: dir, role: 'lead', binding: wrapped, providers: leadProviders });
   assert.ok(!live.create.initialPrompt.includes('Policy locators —'));
   assert.ok(!live.create.initialPrompt.includes('Spawn kit —'));
-  assert.equal(live.spawnKit.tools.length, 17);
+  assert.equal(live.spawnKit.tools.length, 15);
   assert.ok(live.orientation.policyBytes.length > 0);
   // The same wrapper without a live inventory observation keeps the fallback.
   const blind = launchPlan(installed, { ...request, repository: dir, role: 'lead', binding: wrapped });
@@ -537,7 +537,7 @@ test('handoff plans carry modeId, spawnKit and orientation alongside the packet'
   assert.equal(plan.modeId, null);
   assert.equal(plan.modeIdSource, 'none');
   assert.deepEqual(plan.warnings, [NO_MODE_WARNING, 'episode-context-missing']);
-  assert.equal(plan.spawnKit.tools.length, 17);
+  assert.equal(plan.spawnKit.tools.length, 15);
   assert.equal(plan.orientation.installedRoot, installed);
   assert.equal(plan.handoff.previousAgentId, 'old-lead');
   assert.equal(plan.handoff.state, 'paused on snapshot', 'legacy free text remains intact');
