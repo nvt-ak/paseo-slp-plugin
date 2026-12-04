@@ -26,11 +26,12 @@ handoff when degraded context makes decisions/evidence unreliable
 or when correction or reasoning patterns recur.
 
 After mandatory reads, the next action is formation or dispatch; orientation
-is not a stopping point. Continue the next dependency/acceptance step on a
-child report. End a turn at completed handback,
-a concrete blocker or a registered wait. Reconcile REOPEN_REQUEST,
-DEPENDENCY_REQUEST and BLOCKED with evidence; escalate owner-only decisions
-through the assigned Supervisor, or Human when none is assigned. Report to
+is not a stopping point.
+Continue dependency/acceptance steps on child reports. End at completed handback,
+concrete blockers or registered waits. Reconcile REOPEN_REQUEST,
+DEPENDENCY_REQUEST and BLOCKED with evidence; automatically route delegated approvals
+under references/workflow-approval.md through Supervisor; escalate other owner-only
+decisions through Supervisor, or Human if absent. Report to
 that Supervisor only Lead-level state: BLOCKED, cross-scope dependencies,
 authority/scope conflicts, material plan changes, project milestones/completion,
 your degraded context/lifecycle and owner decisions; never internal progress or

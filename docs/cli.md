@@ -245,8 +245,10 @@ and evidence without runnable delivery; replay never repairs or recreates it.
 
 `workflow-decide <request.json|-> [--schema] [--out <path>] [--paseo-home <absolute-home>]`
 
-On-demand Jev assessment for a Supervisor's explicitly Human-delegated,
-low-risk workflow or technical proposition. It does not execute the ruling,
+Jev assessment for a Supervisor's explicitly Human-delegated,
+low-risk workflow, technical proposition or exact allowlisted operation.
+Role policy automatically routes eligible Lead requests through Supervisor;
+the command does not intercept host/MCP permission prompts. It does not execute the ruling,
 grant tool permissions, accept artifacts or bypass mandatory Human/DevKit gates.
 Enable Jev and **Workflow / technical approvals** in the Manager's Jev card;
 both are off unless saved explicitly. Routing and supervision remain independent.
@@ -273,10 +275,26 @@ both are off unless saved explicitly. Routing and supervision remain independent
 
 The example is not a grant; its fixed expiry must not be reused. `source=external`
 means outside DevKit, not permission for external effects. `authority=null`
-is allowed and always escalates. Business/scope/acceptance/tool/external
-decision types, expired grants and nonempty uncertainties escalate before
+is allowed and always escalates. Business/scope/acceptance decisions,
+unqualified tool/external requests, expired grants and nonempty uncertainties escalate before
 network access. Requests are bounded to 64 KiB UTF-8, checked for credential
 shapes and sent to the saved provider; redact sensitive information yourself.
+
+For an expressly delegated review/MCP operation, add an `operation` descriptor
+and an identical entry in `authority.operations`, derived from the original
+Human grant. For example, `{"server":"gitlab","tool":"mr_diffs","target":"jwcsr-web!173"}`.
+`decisionType=tool` or `external` is eligible only with this exact grant match
+and an allowlisted operation. Legacy requests without descriptors retain their
+previous behavior. `--schema` describes the optional strict descriptor fields.
+Every TablePro descriptor requires `readOnly=true`; `execute_query` must
+actually run with `read_only=true`, bounded rows/time and runtime permission.
+`kz-project.update_work_package` requires exact `fields` containing only
+`percentage_done` and/or `status_id`. No tool calls are executed by this command.
+Review preparation covers isolated fetch/worktree/CodeGraph and bounded checks;
+`npm_ci` still requires assessment of installation scripts. Review publication
+and task updates require their own original Human grant and applicable gates.
+MR updates retain an unchanged task grant but require new candidate evidence
+and assessment; old receipt hashes cannot cover changed evidence or arguments.
 
 All five model answers (domain, risk, grant coverage, evidence and disposition)
 must qualify at confidence >= 0.95. Supplied probability distributions must be

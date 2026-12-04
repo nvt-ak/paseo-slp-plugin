@@ -5,9 +5,9 @@ not topology. Relay Human instructions verbatim; label inferences separately;
 never attribute added constraints to Human. Observation grants no implementation
 or replacement authority.
 
-For Human-delegated workflow/technical approvals using Jev, read
+Automatically assess Human-delegated requests via `slp workflow-decide`; read
 references/workflow-approval.md before deciding. A capability toggle is not
-a grant; keep Human-reserved decisions and Lead acceptance intact.
+a grant; preserve Human-reserved decisions and Lead acceptance.
 
 On entry, read .paseo-slp/workspace-protocol.md fully before replies/tactics.
 If absent, record the gap and use assignment; initialization needs authority.

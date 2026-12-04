@@ -32,6 +32,17 @@ function fixture(t, capabilities = { workflowApproval: true }) {
   return { home, config, save };
 }
 const positive = { domain: 'technical', risk: 'low', authority: 'covered', evidence: 'sufficient', disposition: 'approve' };
+const operationRequest = (operation, overrides = {}) => request({
+  source: 'external', decisionType: 'tool',
+  proposition: 'Perform only the specified operation for the assigned review.',
+  evidence: 'Original Human grant verified by Supervisor. Exact target, redacted context, bounded resources and applicable review gates checked.',
+  operation,
+  authority: { ...request().authority,
+    grant: 'Supervisor may route the listed bounded review and MCP operations through Jev for this assignment.',
+    scope: 'Assigned review only. No merge, approval, deployment, reassignment, database mutation or host configuration.',
+    operations: [operation] },
+  ...overrides,
+});
 function model(overrides = {}, hook = () => {}) {
   const calls = [];
   return { calls, fetchImpl: async (url, init) => {
@@ -64,6 +75,127 @@ test('workflow decisions outside DevKit use exactly the same gates', async t => 
     { home, now, ...model({ domain: { choice: 'workflow' } }) });
   assert.equal(result.status, 'approved');
   assert.equal(result.source, 'external');
+});
+
+test('explicitly delegated review and MCP operations route to Jev without a new Human prompt', async t => {
+  const { home } = fixture(t);
+  const operations = [
+    { server: 'review', tool: 'fetch', target: 'jwcsr-web!173' },
+    { server: 'review', tool: 'create_worktree', target: 'jwcsr-web!173' },
+    { server: 'review', tool: 'codegraph_init', target: 'jwcsr-web!173' },
+    { server: 'review', tool: 'npm_ci', target: 'jwcsr-web!173' },
+    { server: 'review', tool: 'focused_check', target: 'jwcsr-web!173' },
+    { server: 'gitlab', tool: 'mr_get', target: 'jwcsr-web!173' },
+    { server: 'gitlab', tool: 'mr_review_submit', target: 'jwcsr-web!173' },
+    { server: 'gitlab', tool: 'mr_thread_reply', target: 'jwcsr-web!173' },
+    { server: 'kz-project', tool: 'search_work_packages', target: 'JWCSR02-2475' },
+    { server: 'kz-project', tool: 'add_work_package_comment', target: 'JWCSR02-2475' },
+    { server: 'kz-project', tool: 'update_work_package', target: 'JWCSR02-2475', fields: ['percentage_done', 'status_id'] },
+    { server: 'tablepro', tool: 'browse_table', target: 'assigned-read-snapshot', readOnly: true },
+    { server: 'tablepro', tool: 'execute_query', target: 'assigned-read-snapshot', readOnly: true },
+  ];
+  for (const operation of operations) {
+    const transport = model({ domain: { choice: 'delegated-operation' } });
+    const result = await workflowDecide(operationRequest(operation), { home, now, ...transport });
+    assert.equal(result.status, 'approved', JSON.stringify(operation));
+    assert.equal(result.executionAuthority, 'none');
+    assert.deepEqual(result.operation, operation);
+    assert.equal(transport.calls.length, 1);
+    assert.deepEqual(transport.calls[0].body.state.operation, operation);
+    assert.equal(verifyReceipt(result.decision), true);
+  }
+});
+
+test('reserved tools, write-capable database requests and task field expansion never reach Jev', async t => {
+  const { home } = fixture(t), transport = model({ domain: { choice: 'delegated-operation' } });
+  const operations = [
+    { server: 'gitlab', tool: 'mr_approve', target: 'jwcsr-web!173' },
+    { server: 'gitlab', tool: 'mr_update', target: 'jwcsr-web!173' },
+    { server: 'gitlab', tool: 'mr_create', target: 'jwcsr-web!173' },
+    { server: 'kz-project', tool: 'delete_work_package', target: 'JWCSR02-2475' },
+    { server: 'kz-project', tool: 'assign_work_package', target: 'JWCSR02-2475' },
+    { server: 'kz-project', tool: 'update_work_package', target: 'JWCSR02-2475' },
+    { server: 'kz-project', tool: 'update_work_package', target: 'JWCSR02-2475', fields: ['status_id', 'assignee_id'] },
+    { server: 'kz-project', tool: 'update_work_package', target: 'JWCSR02-2475', fields: ['description'] },
+    { server: 'tablepro', tool: 'execute_query', target: 'assigned-read-snapshot' },
+    { server: 'tablepro', tool: 'execute_query', target: 'assigned-read-snapshot', readOnly: false },
+    { server: 'tablepro', tool: 'export_data', target: 'assigned-read-snapshot', readOnly: true },
+    { server: 'shell', tool: 'exec', target: 'jwcsr-web!173' },
+  ];
+  for (const operation of operations) {
+    const result = await workflowDecide(operationRequest(operation), { home, now, ...transport });
+    assert.equal(result.status, 'escalated', JSON.stringify(operation));
+    assert.equal(result.reason, 'operation-not-delegable');
+  }
+  assert.equal(transport.calls.length, 0);
+});
+
+test('operation grants are exact, target-bound and never inferred from a general workflow grant', async t => {
+  const { home } = fixture(t), transport = model({ domain: { choice: 'delegated-operation' } });
+  const operation = { server: 'gitlab', tool: 'mr_get', target: 'jwcsr-web!173' };
+  for (const authority of [request().authority,
+    { ...operationRequest(operation).authority, operations: [{ ...operation, target: 'jwcsr-web!174' }] },
+    { ...operationRequest(operation).authority, operations: [{ ...operation, tool: 'mr_note_create' }] }]) {
+    const result = await workflowDecide(operationRequest(operation, { authority }), { home, now, ...transport });
+    assert.equal(result.reason, 'operation-grant-required');
+  }
+  assert.equal(transport.calls.length, 0);
+});
+
+test('operation scope never overrides reserved domains or an adverse Jev assessment', async t => {
+  const { home } = fixture(t);
+  const operation = { server: 'gitlab', tool: 'mr_get', target: 'jwcsr-web!173' };
+  const transport = model({ domain: { choice: 'delegated-operation' } });
+  for (const decisionType of ['business', 'scope', 'acceptance']) {
+    const result = await workflowDecide(operationRequest(operation, { decisionType }), { home, now, ...transport });
+    assert.equal(result.reason, 'human-reserved-decision');
+  }
+  assert.equal(transport.calls.length, 0);
+  const result = await workflowDecide(operationRequest(operation), { home, now,
+    ...model({ domain: { choice: 'tool-or-external' } }) });
+  assert.equal(result.reason, 'assessment-not-qualified:domain');
+});
+
+test('operation receipts bind changed candidate evidence and grants still expire or require capability', async t => {
+  const { home, config, save } = fixture(t);
+  const operation = { server: 'review', tool: 'focused_check', target: 'jwcsr-web!173' };
+  const transport = model({ domain: { choice: 'delegated-operation' } });
+  const input = operationRequest(operation);
+  const first = await workflowDecide(input, { home, now, ...transport });
+  const next = await workflowDecide({ ...input, evidence: 'Candidate changed from ec6346bf to 6cd6aa7b; repeat scoped checks.' }, { home, now, ...transport });
+  assert.equal(next.status, 'approved');
+  assert.notEqual(first.requestSha256, next.requestSha256);
+  assert.equal((await workflowDecide({ ...input, authority: null }, { home, now, ...transport })).reason, 'human-grant-required');
+  assert.equal((await workflowDecide({ ...input, authority: { ...input.authority, expiresAt: now().toISOString() } }, { home, now, ...transport })).reason, 'grant-expired');
+  save({ ...config, capabilities: { workflowApproval: false } });
+  assert.equal((await workflowDecide(input, { home, now, ...transport })).reason, 'jev-capability-off');
+  assert.equal(transport.calls.length, 2);
+});
+
+test('operation input is snapshotted and cannot change the approved target during inference', async t => {
+  const { home } = fixture(t);
+  const operation = { server: 'gitlab', tool: 'mr_get', target: 'jwcsr-web!173' };
+  const input = operationRequest(operation);
+  const result = await workflowDecide(input, { home, now,
+    ...model({ domain: { choice: 'delegated-operation' } }, () => { operation.target = 'jwcsr-web!174'; }) });
+  assert.equal(result.status, 'approved');
+  assert.equal(result.operation.target, 'jwcsr-web!173');
+});
+
+test('malformed or broad operation descriptors are rejected before network', async t => {
+  const { home } = fixture(t), transport = model();
+  const operation = { server: 'gitlab', tool: 'mr_get', target: 'jwcsr-web!173' };
+  for (const invalid of [null, { ...operation, target: '*' }, { ...operation, target: ' jwcsr-web!173' },
+    { ...operation, unknown: true }, { ...operation, readOnly: 'true' }, { ...operation, fields: [] },
+    { ...operation, fields: ['status_id', 'status_id'] }]) {
+    await assert.rejects(workflowDecide(operationRequest(invalid), { home, now, ...transport }), /strict bounded request/);
+  }
+  for (const operations of [[], [null], Array.from({ length: 65 }, () => operation)]) {
+    const input = operationRequest(operation);
+    input.authority.operations = operations;
+    await assert.rejects(workflowDecide(input, { home, now, ...transport }), /strict bounded request/);
+  }
+  assert.equal(transport.calls.length, 0);
 });
 
 test('complete probability evidence qualifies and result validity never extends the Human grant', async t => {

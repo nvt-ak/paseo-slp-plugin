@@ -517,4 +517,8 @@ test('workflow approval preserves Human grants, Lead acceptance and tool/externa
     /source=devkit/, /source=external/, /consistency, not authenticity/,
     /CLI neither authenticates Human grants nor verifies the invoking agent's role/,
     /expired one yourself/, /escalated.*ask Human/, /does not execute tools/);
+  pins('src/roles/lead.md', /automatically route delegated approvals under references\/workflow-approval.md through Supervisor/);
+  pins('src/roles/supervisor.md', /Automatically assess Human-delegated requests via `slp workflow-decide`/);
+  pins('src/references/workflow-approval.md', /authority.operations/,
+    /read_only=true/, /Original grants survive new commits/, /never intercept permission prompts/);
 });
