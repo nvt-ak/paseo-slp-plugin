@@ -30,18 +30,25 @@ const runtimeTone = (state: StatusResult["state"] | null): "good" | "warning" | 
   state === "ACTIVE" ? "good" : state === "RECOVERY_REQUIRED" ? "bad"
     : state === "ACTIVATING" || state === "DEACTIVATING" ? "warning" : "neutral";
 
-function Metric({ colors, label, value, tone = "neutral" }: {
+function Metric({ colors, label, value, tone = "neutral", onPress }: {
   colors: Colors;
   label: string;
   value: string;
   tone?: "good" | "warning" | "bad" | "neutral";
+  onPress?: () => void;
 }) {
   const valueColor = tone === "good" ? colors.statusSuccess : tone === "warning" ? colors.statusWarning
     : tone === "bad" ? colors.statusDanger : colors.foreground;
-  return <View style={[local.metric, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+  const content = <>
     <Text style={[local.metricLabel, { color: colors.foregroundMuted }]}>{label}</Text>
-    <Text style={[local.metricValue, { color: valueColor }]} numberOfLines={2}>{value}</Text>
-  </View>;
+    <Text style={[local.metricValue, { color: valueColor }]}>{value}</Text>
+    {onPress ? <Text style={[local.metricLink, { color: colors.accent }]}>Inspect runtime</Text> : null}
+  </>;
+  return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value}. Inspect runtime`}
+    onPress={onPress} style={(state: ControlState) => [local.metric, { borderColor: colors.border },
+      state.hovered && { backgroundColor: colors.surface2 }, state.focused && focusRing(colors),
+      state.pressed && { opacity: 0.72 }]}>{content}</Pressable>
+    : <View style={[local.metric, { borderColor: colors.border }]}>{content}</View>;
 }
 
 function ConfigurationRow({ colors, fact, onOpen }: {
@@ -63,7 +70,7 @@ function ConfigurationRow({ colors, fact, onOpen }: {
   >
     <View style={local.configurationCopy}>
       <Text style={[local.configurationLabel, { color: colors.foreground }]}>{fact.label}</Text>
-      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]} numberOfLines={2}>{fact.value}</Text>
+      <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>{fact.value}</Text>
     </View>
     <Text style={[local.openLabel, { color: colors.accent }]}>Open</Text>
   </Pressable>;
@@ -90,7 +97,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
   const repeatedUnchanged = last24Hours?.repeatedUnchanged ?? null;
   const telemetryUnavailable = telemetry.error !== null || toolView?.status === "unavailable";
   const telemetryMissing = toolView?.status === "not-recorded";
-  const telemetryPending = !telemetry.loaded && !telemetry.error && !toolView;
+  const telemetryPending = !telemetry.error && !toolView;
   const attention: Attention[] = [];
 
   if (status?.state === "RECOVERY_REQUIRED") attention.push({
@@ -98,7 +105,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
     detail: "Inspect the recorded operation and recovery subject before attempting another mutation.",
     tone: "bad", action: { label: "Open Maintenance", section: "maintenance" },
   });
-  if (conflicts.length > 0) attention.push(...conflicts.slice(0, compact ? 2 : 4).map((conflict, index) => ({
+  if (conflicts.length > 0) attention.push(...conflicts.map((conflict, index) => ({
     id: `conflict:${index}`, title: conflict.code,
     detail: conflict.message, tone: "bad" as const,
     action: { label: "Inspect runtime", section: "maintenance" as const },
@@ -162,14 +169,14 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
     : (coverageGaps ?? 0) > 0 ? "Incomplete" : toolView?.status === "available" ? "Verified" : "Loading";
 
   return <View style={local.stack}>
-    <View style={[local.statement, compact && local.statementCompact, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+    <View style={[local.summary, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+    <View style={[local.statement, compact && local.statementCompact]}>
       <View style={local.statementCopy}>
         <Text style={[local.statementTitle, compact && local.statementTitleCompact, { color: colors.foreground }]}>{title}</Text>
         <Text style={[local.statementBody, { color: colors.foregroundMuted }]}>{explanation}</Text>
       </View>
-      <View style={[local.evidence, compact && local.evidenceCompact, { borderColor: colors.border }]}>
-        <Text style={[local.evidenceLabel, { color: colors.foregroundMuted }]}>Evidence weight</Text>
-        <Text style={[local.evidenceValue, { color: evidenceIncomplete ? colors.statusWarning : colors.foreground }]}>{evidenceLabel}</Text>
+      <View style={[local.evidence, compact && local.evidenceCompact]}>
+        <Badge colors={colors} label={`Evidence · ${evidenceLabel}`} tone={evidenceIncomplete ? "draft" : "neutral"} />
         <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}
           accessibilityLabel={toolView?.updatedAt ? timestampAccessibilityLabel("Tool evidence updated", toolView.updatedAt) : undefined}>
           {toolView?.updatedAt ? `Tool evidence updated ${formatTimestamp(toolView.updatedAt)}` : "Waiting for a bounded tool-evidence read"}
@@ -177,14 +184,17 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
       </View>
     </View>
 
-    <View style={local.metrics}>
-      <Metric colors={colors} label="Runtime" value={status?.state ?? "Unknown"} tone={runtimeTone(status?.state ?? null)} />
+    <View style={[local.metrics, { borderTopColor: colors.border }]}>
+      <Metric colors={colors} label="Runtime" value={status?.state ?? "Unknown"} tone={runtimeTone(status?.state ?? null)}
+        onPress={() => onOpenSection("maintenance")} />
       <Metric colors={colors} label="Binding" value={binding}
+        onPress={() => onOpenSection("maintenance")}
         tone={binding === "Current" ? "good" : bindingNeedsAttention ? "warning" : "neutral"} />
       <Metric colors={colors} label="Infra failures · 24h" value={infrastructureFailures === null ? "—" : String(infrastructureFailures)}
         tone={(infrastructureFailures ?? 0) > 0 ? "bad" : infrastructureFailures === 0 ? "good" : "neutral"} />
       <Metric colors={colors} label="Coverage gaps · 24h" value={coverageGaps === null ? "—" : String(coverageGaps)}
         tone={(coverageGaps ?? 0) > 0 ? "warning" : coverageGaps === 0 ? "good" : "neutral"} />
+    </View>
     </View>
 
     <View style={[local.columns, compact && local.columnsCompact]}>
@@ -208,7 +218,7 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
           ? <Button colors={colors} label="Refresh tool evidence" onPress={() => { void telemetry.refresh(); }} /> : null}
       </View>
 
-      <View style={[local.configuration, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
+      <View style={[local.configuration, compact && local.configurationCompact, { borderColor: colors.border, backgroundColor: colors.surface1 }]}>
         <Text style={[local.sectionTitle, { color: colors.foreground }]}>Configuration facts</Text>
         <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Open the responsible section to review or change a saved setting.</Text>
         {configuration.map(fact => <ConfigurationRow key={fact.section} colors={colors} fact={fact} onOpen={onOpenSection} />)}
@@ -218,30 +228,31 @@ export function OverviewDashboard({ colors, compact, status, conflicts, telemetr
 }
 
 const local = StyleSheet.create({
-  stack: { gap: 16 },
-  statement: { borderWidth: 1, padding: 24, flexDirection: "row", gap: 28, alignItems: "flex-end" },
-  statementCompact: { padding: 18, flexDirection: "column", alignItems: "stretch", gap: 18 },
-  statementCopy: { flex: 1, minWidth: 0, gap: 9 },
-  statementTitle: { fontSize: 38, lineHeight: 43, fontWeight: "800", letterSpacing: -1.1, maxWidth: 720 },
-  statementTitleCompact: { fontSize: 29, lineHeight: 34, letterSpacing: -0.6 },
-  statementBody: { fontSize: 15, lineHeight: 22, maxWidth: 680 },
-  evidence: { width: 260, maxWidth: "100%", borderLeftWidth: 1, paddingLeft: 20, gap: 5 },
-  evidenceCompact: { width: "100%", borderLeftWidth: 0, borderTopWidth: 1, paddingLeft: 0, paddingTop: 14 },
-  evidenceLabel: { fontSize: 12, lineHeight: 16 },
-  evidenceValue: { fontSize: 23, lineHeight: 29, fontWeight: "700" },
-  metrics: { flexDirection: "row", flexWrap: "wrap" },
-  metric: { borderWidth: 1, marginRight: -1, marginBottom: -1, paddingVertical: 17, paddingHorizontal: 16, gap: 12, flexGrow: 1, flexBasis: 160, minWidth: 0 },
+  stack: { gap: 12 },
+  summary: { borderWidth: 1, borderRadius: 12 },
+  statement: { padding: 16, flexDirection: "row", gap: 20, alignItems: "flex-start" },
+  statementCompact: { padding: 14, flexDirection: "column", alignItems: "stretch", gap: 10 },
+  statementCopy: { flex: 1, minWidth: 0, gap: 5 },
+  statementTitle: { fontSize: 24, lineHeight: 30, fontWeight: "700", letterSpacing: -0.35 },
+  statementTitleCompact: { fontSize: 21, lineHeight: 27 },
+  statementBody: { fontSize: 14, lineHeight: 20, maxWidth: 680 },
+  evidence: { width: 230, maxWidth: "100%", gap: 5, alignItems: "flex-start" },
+  evidenceCompact: { width: "100%" },
+  metrics: { flexDirection: "row", flexWrap: "wrap", borderTopWidth: 1 },
+  metric: { paddingVertical: 12, paddingHorizontal: 14, gap: 4, flexGrow: 1, flexBasis: 155, minWidth: 0 },
   metricLabel: { fontSize: 12, lineHeight: 16 },
-  metricValue: { fontSize: 22, lineHeight: 27, fontWeight: "700" },
-  columns: { flexDirection: "row", alignItems: "flex-start", gap: 16 },
+  metricValue: { fontSize: 18, lineHeight: 24, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  metricLink: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
+  columns: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   columnsCompact: { flexDirection: "column" },
-  attention: { flex: 1.35, minWidth: 0, width: "100%", borderWidth: 1, padding: 20, gap: 14 },
-  configuration: { flex: 0.85, minWidth: 260, width: "100%", borderWidth: 1, padding: 20, gap: 10 },
+  attention: { flex: 1.35, minWidth: 0, width: "100%", borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
+  configuration: { flex: 0.85, minWidth: 0, width: "100%", borderWidth: 1, borderRadius: 12, padding: 14, gap: 6 },
+  configurationCompact: { flex: 0 },
   sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  sectionTitle: { fontSize: 18, lineHeight: 23, fontWeight: "700" },
-  attentionRow: { borderTopWidth: 1, paddingTop: 14, flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 11 },
+  sectionTitle: { fontSize: 16, lineHeight: 22, fontWeight: "700" },
+  attentionRow: { borderTopWidth: 1, paddingTop: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 8 },
   stateMark: { width: 9, height: 9, borderRadius: 5, marginTop: 5 },
-  attentionCopy: { flex: 1, minWidth: 190, gap: 3 },
+  attentionCopy: { flex: 1, minWidth: 150, gap: 3 },
   attentionTitle: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
   configurationRow: { minHeight: 52, borderTopWidth: 1, paddingVertical: 10, paddingHorizontal: 3, flexDirection: "row", alignItems: "center", gap: 10 },
   configurationCopy: { flex: 1, minWidth: 0, gap: 2 },
