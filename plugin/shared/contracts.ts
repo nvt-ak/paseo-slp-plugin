@@ -486,6 +486,30 @@ export const GetRoutingObservationsOutput = z.object({
   processStartedAt: Time,
   observations: z.array(RoutingObservation).max(32),
 }).strict();
+export const DecisionKind = z.enum(["routing", "workflow", "supervision"]);
+export const DecisionObservation = z.object({
+  kind: DecisionKind,
+  id: z.string().min(1).max(256),
+  updatedAt: Time,
+  state: z.string().min(1).max(64),
+  jev: z.enum(["consulted", "not-consulted", "failed", "unknown"]),
+  reason: z.string().min(1).max(400).nullable(),
+  receiptSha256: Sha.nullable(),
+  mode: z.string().min(1).max(32).nullable(),
+  optionId: z.string().min(1).max(256).nullable(),
+  thinkingOptionId: z.string().min(1).max(256).nullable(),
+  retention: z.enum(["process", "daemon"]),
+}).strict();
+export const GetDecisionObservationsOutput = z.object({
+  schemaVersion: z.literal(1),
+  processStartedAt: Time,
+  sources: z.array(z.object({
+    kind: DecisionKind,
+    status: z.enum(["available", "not-recorded", "unavailable"]),
+    omitted: z.number().int().nonnegative(),
+  }).strict()).length(3),
+  observations: z.array(DecisionObservation).max(160),
+}).strict();
 /** Plugin-owned state mutation, same class as set-role-routing: writes
  *  slp-runtime/state/jev.json atomically (0600). Toggling off never removes
  *  the stored key. `expectedSha256` is the sha256 get-jev returned (null =
@@ -697,6 +721,7 @@ export const getPeerPool = defineRpc({ name: "get-peer-pool", input: GetPeerPool
 export const setPeerPool = defineRpc({ name: "set-peer-pool", input: SetPeerPoolInput, output: SetPeerPoolOutput });
 export const getJev = defineRpc({ name: "get-jev", input: GetJevInput, output: GetJevOutput });
 export const getRoutingObservations = defineRpc({ name: "get-routing-observations", input: GetRoutingObservationsInput, output: GetRoutingObservationsOutput });
+export const getDecisionObservations = defineRpc({ name: "get-decision-observations", input: GetRoutingObservationsInput, output: GetDecisionObservationsOutput });
 export const setJev = defineRpc({ name: "set-jev", input: SetJevInput, output: SetJevOutput });
 export const setJevKey = defineRpc({ name: "set-jev-key", input: SetJevKeyInput, output: SetJevKeyOutput });
 export const testJev = defineRpc({ name: "test-jev", input: TestJevInput, output: TestJevOutput });
@@ -968,6 +993,9 @@ export type JevViewValue = z.infer<typeof JevView>;
 export type GetJevRequest = z.infer<typeof GetJevInput>;
 export type GetJevResult = z.infer<typeof GetJevOutput>;
 export type RoutingObservationValue = z.infer<typeof RoutingObservation>;
+export type DecisionObservationValue = z.infer<typeof DecisionObservation>;
+export type GetDecisionObservationsResult = z.infer<typeof GetDecisionObservationsOutput>;
+export type GetDecisionObservationsRequest = z.infer<typeof GetRoutingObservationsInput>;
 export type GetRoutingObservationsRequest = z.infer<typeof GetRoutingObservationsInput>;
 export type GetRoutingObservationsResult = z.infer<typeof GetRoutingObservationsOutput>;
 export type SetJevRequest = z.infer<typeof SetJevInput>;

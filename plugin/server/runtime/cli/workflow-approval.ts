@@ -2,6 +2,8 @@ import { canonicalJson, resolveJev, askJev, assertRedacted, JevError } from './j
 import type { JevOptions, JevQuestion, JevAnswer, JevReceipt } from './jev.ts';
 import { hash } from './package.ts';
 import { resolveHome } from './managed-home.ts';
+import { join } from 'node:path';
+import { recordWorkflowObservation } from '../workflow-observability.ts';
 
 const MIN_CONFIDENCE = 0.95;
 const VALIDITY_MS = 5 * 60_000;
@@ -132,8 +134,17 @@ function confident(answer: unknown, expected: string, candidates: string[]): boo
 export async function workflowDecide(input: unknown, { home, fetchImpl, now = () => new Date() }: JevOptions & { home?: string } = {}) {
   const request = parseRequest(input);
   const requestSha256 = hash(canonicalJson(request));
+  let attempted = false;
   const result = (status: 'approved' | 'escalated', reason: string, decision: JevReceipt | null = null) => {
     const assessedAt = now();
+    try {
+      recordWorkflowObservation(join(resolveHome(home), 'slp-runtime'), {
+        schemaVersion: 1, requestId: request.requestId, assessedAt: assessedAt.toISOString(),
+        source: request.source, decisionType: request.decisionType, status, reason,
+        jev: decision !== null ? 'consulted' : attempted ? 'failed' : 'not-consulted',
+        receiptSha256: decision?.sha256 ?? null,
+      });
+    } catch {}
     return {
       schemaVersion: 1, kind: 'workflow-approval', requestId: request.requestId, requestSha256,
       source: request.source, decisionType: request.decisionType, status, reason,
@@ -159,6 +170,7 @@ export async function workflowDecide(input: unknown, { home, fetchImpl, now = ()
     const daemonHome = resolveHome(home);
     const resolved = resolveJev(daemonHome, 'workflowApproval');
     const configuration = canonicalJson(resolved);
+    attempted = true;
     const { answers, receipt } = await askJev({
       provider: resolved.provider, key: resolved.key, state: request, questions,
       context: { capability: 'workflowApproval', requestId: request.requestId, requestSha256, minimumConfidence: MIN_CONFIDENCE },

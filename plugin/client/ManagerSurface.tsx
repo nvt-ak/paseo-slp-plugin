@@ -19,7 +19,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, getRoutingObservations, setJev, setJevKey, testJev, getPeerPool, setPeerPool, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "../shared/contracts.ts";
+import { activate, catalog, deactivate, reconcile, status, localTarget, setLanguage, getRoleRouting, setRoleRouting, getJev, getDecisionObservations, setJev, setJevKey, testJev, getPeerPool, setPeerPool, getOmniRoute, setOmniRoute, setOmniRouteKey, refreshOmniRouteModels } from "../shared/contracts.ts";
 import { getSupervision, setSupervision } from "../shared/supervision.ts";
 import { getToolFailureTelemetry } from "../shared/tool-failure-telemetry.ts";
 import { analyzeToolFailures, getToolFailureImprovement, updateToolImprovement } from "../shared/tool-failure-improvement.ts";
@@ -153,7 +153,7 @@ function ManagerSession({ host, layout, theme, navigation, params = {}, onSectio
   const callGetRoleRouting = useRpc(getRoleRouting);
   const callSetRoleRouting = useRpc(setRoleRouting);
   const callGetJev = useRpc(getJev);
-  const callGetRoutingObservations = useRpc(getRoutingObservations);
+  const callGetRoutingObservations = useRpc(getDecisionObservations);
   const callSetJev = useRpc(setJev);
   const callSetJevKey = useRpc(setJevKey);
   const callTestJev = useRpc(testJev);

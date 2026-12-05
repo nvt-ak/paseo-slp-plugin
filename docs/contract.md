@@ -165,6 +165,18 @@ without build dependencies. [Development](development.md#testing) owns checks.
 
 ## Authority and role policy
 
+The Manager's **Decision evidence** projection combines process-local Peer
+routing, retained workflow-decision metadata and existing supervision cases.
+`plugin/server/decision-observability.ts` owns this read-only aggregation;
+`plugin/server/runtime/workflow-observability.ts` records at most 64 private
+metadata files so separate `workflow-decide` CLI processes are visible to the
+plugin without copying request bodies, grants or full Jev receipts. This
+visibility invariant belongs in the plugin/runtime, not the protocol or repo
+harness: only those runtime paths observe these independent decision sources.
+The projection grants no authority, executes no operation and does not replace
+the original receipts or supervision evidence. Missing, unavailable and
+unassessed evidence remain distinct. The existing routing-only RPC is retained.
+
 `plugin/server/runtime/cli/workflow-approval.ts` owns the optional
 Jev workflow/technical and exact allowlisted-operation assessment. Role policy
 automatically routes eligible requests through Supervisor under an existing

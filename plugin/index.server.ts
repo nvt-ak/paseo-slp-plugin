@@ -32,6 +32,8 @@ import { recoverLockView } from "./server/desk-recovery.ts";
 import { readRuntimePinView } from "./server/runtime-pin.ts";
 import { createDeskBridge } from "./server/desk-bridge.ts";
 import { createRoutingObservability } from "./server/routing-observability.ts";
+import { readDecisionObservations } from "./server/decision-observability.ts";
+import { getDecisionObservations } from "./shared/contracts.ts";
 import { createToolFailureTelemetry } from "./server/tool-failure-telemetry.ts";
 import { readToolFailureTelemetryView } from "./server/tool-failure-telemetry.ts";
 import { getToolFailureTelemetry } from "./shared/tool-failure-telemetry.ts";
@@ -99,6 +101,11 @@ export default function contribute(server: Parameters<PluginServerContribution>[
   server.handle(getRoutingObservations, input => {
     const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
     return routingObservability.read(home.stableRoot);
+  });
+  server.handle(getDecisionObservations, input => {
+    const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");
+    return readDecisionObservations(home.stableRoot, routingObservability.read(home.stableRoot),
+      observer?.shadow(home.stableRoot)?.observations ?? null);
   });
   server.handle(getToolFailureTelemetry, input => {
     const home = resolveDaemonHome(input.target, "config.json must be a regular file, not a link");

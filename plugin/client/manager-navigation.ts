@@ -7,7 +7,7 @@ export const MANAGER_SECTIONS = [
   { id: "profiles", label: "Profiles", glyph: "◎", group: "Workspace", description: "Choose the provider, model and execution settings for Supervisor and Lead." },
   { id: "pool", label: "Peer pool", glyph: "◇", group: "Workspace", description: "Build the reusable Peer presets available to Lead during formation." },
   { id: "omniroute", label: "Custom", glyph: "↗", group: "Providers", description: "Connect an OpenAI-compatible endpoint and discover its model catalog." },
-  { id: "jev", label: "Routing / Jev", glyph: "⇄", group: "Automation", description: "Connect Jev, arm bounded routing and inspect recent decisions." },
+  { id: "jev", label: "Routing / Jev", glyph: "⇄", group: "Automation", description: "Connect Jev, arm bounded routing and inspect routing, approval and supervision evidence." },
   { id: "supervision", label: "Supervision", glyph: "◉", group: "Automation", description: "Monitor Lead–Peer communication and route confirmed findings." },
   { id: "language", label: "Language", glyph: "文", group: "Preferences", description: "Set the communication language injected into managed sessions." },
   { id: "maintenance", label: "Maintenance", glyph: "⚙", group: "System", description: "Activate, inspect drift, recover interrupted work or deactivate the runtime." },
