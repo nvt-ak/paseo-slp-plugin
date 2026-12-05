@@ -194,6 +194,11 @@ async function managerRig(t, extra = {}, adapters = {}, tree = false) {
     if (contract.name === 'get-role-routing') return Promise.resolve({ routing: null });
     if (contract.name === 'get-peer-pool') return Promise.resolve({ pool: null, sha256: null, error: null, legacy: null, legacyError: null });
     if (contract.name === 'get-jev') return Promise.resolve({ jev: null });
+    if (contract.name === 'get-decision-observations') return Promise.resolve({ schemaVersion: 1,
+      processStartedAt: '2026-12-04T00:00:00.000Z', sources: [
+        { kind: 'routing', status: 'available' }, { kind: 'workflow', status: 'not-recorded' },
+        { kind: 'supervision', status: 'unavailable' },
+      ], observations: [] });
     if (contract.name === 'get-supervision') return Promise.resolve({ config: null, observations: [], unverified: [], diagnostics: { droppedEvents: 0, reasons: [] } });
     if (contract.name === 'get-tool-failure-telemetry') return Promise.resolve(emptyToolTelemetry);
     if (contract.name === 'get-tool-failure-improvement') return Promise.resolve(emptyToolImprovement);
@@ -943,7 +948,7 @@ test('all manager sections and binding retain completed reads on reopen while fr
     'get-peer-pool': { pool: { version: 1, policy: 'Remember this pool', options: [], quotaFallback: { enabled: false, optionId: null } }, sha256: A, error: null, legacy: null, legacyError: null },
     'get-jev': { jev: { configured: true, enabled: true, capabilities: { routing: false, supervision: false }, provider: { kind: 'openrouter', model: 'saved-model', baseUrl: 'https://example.invalid' }, sha256: A, error: null } },
     'get-omniroute': { schemaVersion: 1, omniRoute: { configured: true, baseUrl: 'https://omniroute.ai/v1', models: [{ id: 'route/model', label: 'Route model' }], hasKey: true, keyPermissionsOk: true, sha256: A, error: null } },
-    'get-routing-observations': { schemaVersion: 1, scope: 'current-plugin-process', processStartedAt: '2026-09-18T00:00:00Z', observations: [] },
+    'get-decision-observations': { schemaVersion: 1, processStartedAt: '2026-09-18T00:00:00Z', sources: [], observations: [] },
     'get-supervision': { schemaVersion: 2, config: null, sha256: A, observations: [], gates: {}, unverified: [], migration: null, diagnostics: { droppedEvents: 0, reasons: [] }, error: null }, catalog: metadata,
     'get-tool-failure-telemetry': emptyToolTelemetry,
     'get-tool-failure-improvement': emptyToolImprovement,
@@ -1061,6 +1066,39 @@ test('compact Profiles switches one borderless role workbench without losing the
   assert.equal(rig.routing().form.supervisor.model, 'supervisor-draft');
 });
 
+test('Decision evidence combines categories, recent counts, honest Jev states and source gaps with working filters', async t => {
+  const at = '2026-12-04T00:00:00.000Z';
+  const row = { updatedAt: at, reason: null, receiptSha256: null, mode: null, optionId: null, thinkingOptionId: null, retention: 'daemon' };
+  const rig = await managerRig(t, { params: { section: 'jev' } }, {
+    'get-decision-observations': async () => ({ schemaVersion: 1, processStartedAt: at,
+      sources: [{ kind: 'routing', status: 'available' }, { kind: 'workflow', status: 'available' },
+        { kind: 'supervision', status: 'unavailable' }],
+      observations: [
+        { ...row, kind: 'routing', id: 'route-visible', state: 'selected', jev: 'consulted', retention: 'process' },
+        { ...row, kind: 'workflow', id: 'approval-visible', state: 'escalated', jev: 'not-consulted', reason: 'human-grant-required' },
+        { ...row, kind: 'supervision', id: 'case-visible', state: 'unknown', jev: 'failed', reason: 'jev-timeout' },
+      ],
+    }),
+  }, true);
+  await act(async () => rig.reads.calls[0].resolve(runtime()));
+  const card = () => rig.renderer.root.findAll(node => node.type.name === 'RoutingObservabilityCard')[0];
+  const copy = () => card().findAll(node => node.type === 'Text').flatMap(node => node.children).join('\n');
+  for (const label of ['Decision evidence', 'All (3)', 'Peer routing (1)', 'Workflow approval (1)', 'Supervision assessment (1)',
+    'Jev assessed', 'Jev not consulted', 'Jev call failed', 'Human decision required', 'No Human grant was supplied',
+    'evidence unavailable or incomplete']) assert.ok(copy().includes(label), label);
+  const filters = () => card().findAll(node => node.type.name === 'ChipSelect')[0];
+  await act(async () => filters().props.onChange('workflow'));
+  assert.ok(copy().includes('approval-visible'));
+  assert.ok(!copy().includes('route-visible'));
+  assert.ok(!copy().includes('case-visible'));
+  await act(async () => filters().props.onChange('all'));
+  assert.ok(copy().includes('route-visible'));
+  const refresh = card().findAll(node => node.props.label === 'Refresh' && typeof node.props.onPress === 'function')[0];
+  const before = rig.calls.filter(call => call.name === 'get-decision-observations').length;
+  await act(async () => refresh.props.onPress());
+  assert.equal(rig.calls.filter(call => call.name === 'get-decision-observations').length, before + 1);
+});
+
 test('Routing / Jev and Supervision use responsive borderless workbenches with formatted evidence times', async t => {
   const processStartedAt = '2026-11-25T15:26:15.154Z';
   const leads = Array.from({ length: 12 }, (_, index) => ({
@@ -1080,8 +1118,8 @@ test('Routing / Jev and Supervision use responsive borderless workbenches with f
       provider: { kind: 'openrouter', model: 'typesafe/jev-1.13', baseUrl: 'https://openrouter.ai' },
       hasKey: true, keyPermissionsOk: true, sha256: A, error: null,
     } }),
-    'get-routing-observations': async () => ({
-      schemaVersion: 1, scope: 'current-plugin-process', processStartedAt, observations: [],
+    'get-decision-observations': async () => ({
+      schemaVersion: 1, processStartedAt, sources: [], observations: [],
     }),
     'get-supervision': async () => ({
       schemaVersion: 2, config: null, sha256: A, migration: null, observations: [], gates: {},
@@ -1099,7 +1137,7 @@ test('Routing / Jev and Supervision use responsive borderless workbenches with f
   assert.equal(evidence.findAll(node => node.type.name === 'Card').length, 0);
   assert.equal(supervision.findAll(node => node.type.name === 'Card').length, 0);
   const copy = rig.renderer.root.findAll(node => node.type === 'Text').flatMap(node => node.children);
-  for (const label of ['Decision path', 'Configure routing', 'Saved connection', 'Routing evidence', 'Monitoring policy', 'Recent findings']) {
+  for (const label of ['Decision path', 'Configure routing', 'Saved connection', 'Decision evidence', 'Monitoring policy', 'Recent findings']) {
     assert.ok(copy.includes(label), `${label} remains directly scannable`);
   }
   assert.ok(copy.includes(rig.mod.formatTimestamp(processStartedAt)));

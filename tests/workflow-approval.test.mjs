@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { workflowDecide, workflowDecideSchema } from '../plugin/server/runtime/cli/workflow-approval.ts';
 import { verifyReceipt } from '../plugin/server/runtime/cli/jev.ts';
 import { fakeAwsKey } from './fake-secrets.mjs';
+import { readWorkflowObservations } from '../plugin/server/runtime/workflow-observability.ts';
 
 const now = () => new Date('2026-12-02T03:00:00.000Z');
 const request = overrides => ({
@@ -32,6 +33,54 @@ function fixture(t, capabilities = { workflowApproval: true }) {
   return { home, config, save };
 }
 const positive = { domain: 'technical', risk: 'low', authority: 'covered', evidence: 'sufficient', disposition: 'approve' };
+test('workflow approval emits redacted cross-process evidence for approvals and pre-Jev escalations', async t => {
+  const { home } = fixture(t), transport = model();
+  const approved = await workflowDecide(request(), { home, now, ...transport });
+  await workflowDecide(request({ requestId: 'missing-grant', authority: null }), { home, now, ...transport });
+  const directory = join(home, 'slp-runtime', 'state', 'workflow-observations');
+  const rows = readdirSync(directory).map(file => JSON.parse(readFileSync(join(directory, file), 'utf8')));
+  assert.equal(rows.length, 2);
+  const approval = rows.find(row => row.requestId === 'plan-1');
+  assert.equal(approval.status, 'approved');
+  assert.equal(approval.jev, 'consulted');
+  assert.equal(approval.receiptSha256, approved.decision.sha256);
+  const escalation = rows.find(row => row.requestId === 'missing-grant');
+  assert.equal(escalation.status, 'escalated');
+  assert.equal(escalation.reason, 'human-grant-required');
+  assert.equal(escalation.jev, 'not-consulted');
+  assert.equal(transport.calls.length, 1);
+  const text = JSON.stringify(rows);
+  for (const privateValue of [request().proposition, request().evidence, request().authority.grant,
+    request().authority.ref, request().authority.scope, '127.0.0.1', 'fixture-decision-model']) {
+    assert.ok(!text.includes(privateValue), privateValue);
+  }
+});
+
+test('workflow evidence distinguishes unavailable capability from a failed Jev call and a negative assessment', async t => {
+  const { home } = fixture(t);
+  await workflowDecide(request({ requestId: 'failed-call' }), { home, now,
+    fetchImpl: async () => { throw new Error('private transport detail'); } });
+  await workflowDecide(request({ requestId: 'negative-assessment' }), { home, now, ...model({ disposition: { choice: 'escalate' } }) });
+  const other = fixture(t, { workflowApproval: false });
+  await workflowDecide(request({ requestId: 'disabled-capability' }), { home: other.home, now, ...model() });
+  const rows = readWorkflowObservations(join(home, 'slp-runtime')).observations;
+  assert.equal(rows.find(row => row.requestId === 'failed-call').jev, 'failed');
+  assert.equal(rows.find(row => row.requestId === 'negative-assessment').jev, 'consulted');
+  assert.equal(rows.find(row => row.requestId === 'negative-assessment').status, 'escalated');
+  const disabled = readWorkflowObservations(join(other.home, 'slp-runtime')).observations[0];
+  assert.equal(disabled.jev, 'not-consulted');
+  assert.equal(disabled.status, 'escalated');
+  assert.doesNotMatch(JSON.stringify(rows), /private transport detail/);
+});
+
+test('an unavailable observation sink never changes workflow approval or retries Jev', async t => {
+  const { home } = fixture(t), transport = model();
+  writeFileSync(join(home, 'slp-runtime', 'state', 'workflow-observations'), 'blocked');
+  const result = await workflowDecide(request(), { home, now, ...transport });
+  assert.equal(result.status, 'approved');
+  assert.equal(transport.calls.length, 1);
+  assert.equal(readWorkflowObservations(join(home, 'slp-runtime')).status, 'unavailable');
+});
 const operationRequest = (operation, overrides = {}) => request({
   source: 'external', decisionType: 'tool',
   proposition: 'Perform only the specified operation for the assigned review.',
@@ -323,4 +372,8 @@ test('CLI advertises the strict schema and returns a nonzero escalation result w
   catch (error) { failure = error; }
   assert.equal(failure?.status, 1);
   assert.equal(JSON.parse(failure.stdout).reason, 'human-grant-required');
+  const observations = readWorkflowObservations(join(home, 'slp-runtime'));
+  assert.equal(observations.status, 'available');
+  assert.equal(observations.observations[0].requestId, 'plan-1');
+  assert.equal(observations.observations[0].jev, 'not-consulted');
 });

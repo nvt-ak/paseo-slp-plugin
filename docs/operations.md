@@ -812,10 +812,16 @@ integrity remains the boundary. Typed output guarantees shape, not correctness.
 The Human's pool defines policy; neither Jev confidence nor a model label grants
 permission, supplies calibrated task fitness or replaces required review.
 
-#### Routing activity and diagnostics
+#### Decision evidence and diagnostics
 
-The Manager's **Routing / Jev** page shows a bounded, redacted activity list for
-ordinary automatic Peer formation observed by the current plugin process. A row
+The Manager's **Routing / Jev** page includes **Decision evidence**, one bounded,
+redacted list with category filters and retained-record counts for Peer routing,
+workflow approval and supervision assessment. These are recent records, not
+lifetime statistics. Missing or incomplete sources remain visible alongside
+available records; a blank list is not proof that Jev was bypassed.
+
+The Peer routing category covers ordinary automatic formation observed by the
+current plugin process. A row
 distinguishes deterministic/Lead selection, shadow consultation, armed Jev
 selection, decline, mismatch and failure. It carries request id, mode, selected
 option/effort, decision-receipt sha and a bounded diagnostic code; it never
@@ -823,13 +829,31 @@ carries assignment/brief text, caller or repository identity, credentials or a
 full Jev request/response. The same redacted rows are emitted as structured
 `[slp-routing]` plugin logs.
 
-This activity list is an operator convenience, not a second ledger. It resets
+Routing activity is an operator convenience, not a second ledger. It resets
 when the plugin process or daemon restarts, and an exact operation replay emits
 no new row. Use `slp_operation_get` with the original `requestId` and
 `kind=seat-create` for the durable hash-chained evidence (`route-issued`,
 `route-selected`, `route-declined` or `route-mismatch`). Explicit CLI
 `route-decide` runs outside the plugin process and is represented by its own
 returned/persisted decision receipt, not this live Manager list.
+
+Workflow approval records come from new `workflow-decide` invocations, including
+pre-Jev escalations such as a missing or expired Human grant. The runtime keeps
+at most 64 private metadata files in
+`<daemonHome>/slp-runtime/state/workflow-observations/` so separate CLI processes
+remain visible across plugin restarts. Each records a request id (unsafe
+free-text ids are hashed), source/type, timestamp, approval/escalation reason,
+whether Jev was consulted or the call failed, and the receipt hash if available.
+It never copies the proposition, supporting evidence, Human grant, operation
+target, credentials or full receipt. Older receipts are not backfilled; an agent
+asking Human directly without calling `workflow-decide` produces no record.
+
+Supervision assessment reuses the observer's existing retained case metadata;
+no second case store is created. An observed case is not a completed assessment,
+and a completed assessment is not artifact acceptance or successful delivery.
+The original workflow receipts, desk operations and supervision cases remain
+the evidence of record. The combined display adds no approval or execution
+authority and does not change Jev capability gates or Human-only decisions.
 
 ### Communication supervision (optional)
 

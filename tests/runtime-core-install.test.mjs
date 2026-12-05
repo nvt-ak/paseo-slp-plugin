@@ -27,6 +27,17 @@ test('installed native TS core runs CLI adapters without node_modules or plugin 
   const slp = join(destination, 'bin/slp.mjs');
   const schema = JSON.parse(execFileSync(process.execPath, [slp, 'records', '--schema'], { encoding: 'utf8' }));
   assert.ok(schema.oneOf);
+  const decisionRequest = join(dir, 'decision.json');
+  writeFileSync(decisionRequest, JSON.stringify({ schemaVersion: 1, requestId: 'installed-decision', source: 'external',
+    decisionType: 'technical', proposition: 'Use the existing implementation.', evidence: 'No changed acceptance criteria.',
+    uncertainties: [], authority: null }));
+  assert.throws(() => execFileSync(process.execPath, [slp, 'workflow-decide', decisionRequest, '--paseo-home', home],
+    { encoding: 'utf8', stdio: 'pipe' }), error => error.status === 1 && JSON.parse(error.stdout).reason === 'human-grant-required');
+  const observationModule = new URL('../plugin/server/runtime/workflow-observability.ts', import.meta.url);
+  const installedEvidence = execFileSync(process.execPath, ['--input-type=module', '-e',
+    `import { readWorkflowObservations } from ${JSON.stringify(observationModule.href)}; console.log(JSON.stringify(readWorkflowObservations(process.argv[1])));`,
+    join(home, 'slp-runtime')], { encoding: 'utf8' });
+  assert.equal(JSON.parse(installedEvidence).observations[0].requestId, 'installed-decision');
   const repo = join(dir, 'repo');
   mkdirSync(join(repo, '.paseo-slp'), { recursive: true });
   writeFileSync(join(repo, '.paseo-slp/slp-routing.json'), json({

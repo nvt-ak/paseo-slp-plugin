@@ -151,6 +151,7 @@ Which test covers which area, from what each file imports:
 | `plugin/server/enforcement.ts`, `runtime-pin.ts`, `injection-binding.ts`, `role-injection.ts` | `plugin-enforcement`, `plugin-runtime-pin`, `plugin-injection-binding`, `plugin-role-injection` |
 | `plugin/server/manager.ts`, `config-transaction.ts`, `state-store.ts`, `materializer.ts`, `launchers.ts`, `executables.ts` | `plugin-transaction`, `plugin-recovery`, `plugin-routing`, `plugin-materializer`, `plugin-launchers`, `plugin-families`, `plugin-helpers`, `plugin-provider-catalog`, `plugin-entrypoints`, `runtime-layout` |
 | `plugin/server/jev.ts`, `plugin/server/runtime/cli/jev*.ts`, `routing.ts` | `plugin-jev`, `jev`, `routing`, `routing-criteria`, `runtime-state` |
+| `plugin/server/decision-observability.ts`, `plugin/server/runtime/workflow-observability.ts`, Decision evidence UI | `plugin-decision-observability`, `plugin-routing-observability`, `workflow-approval`, `client-manager-ui` |
 | `plugin/server/antigravity/*` | `plugin-antigravity`, `plugin-antigravity-mcp` |
 | `plugin/server/delivered-input.ts` | `plugin-delivered-input`, `plugin-desk-delivery` |
 | `plugin/server/supervision/*`, `plugin/shared/supervision.ts` | `plugin-supervision`, `plugin-supervision-capture`, `-card`, `-delivery`, `-observer` |

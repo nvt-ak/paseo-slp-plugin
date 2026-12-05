@@ -261,6 +261,7 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
       'enforcement-recover-lock',
       'enforcement-runtime-pin',
       'enforcement-status',
+      'get-decision-observations',
       'get-jev',
       'get-omniroute',
       'get-peer-pool',
@@ -291,6 +292,12 @@ test('contribute() registers the RPCs plus the two before-hooks, cleanup unregis
   for (const { handler } of registrations) {
     assert.equal(typeof handler, 'function');
   }
+  const combined = await registrations.find(row => row.name === 'get-decision-observations').handler({
+    schemaVersion: 1, target: { hostId: 'local', daemonHome: home },
+  });
+  assert.deepEqual(combined.sources.map(source => source.kind), ['routing', 'workflow', 'supervision']);
+  assert.equal(combined.sources[1].status, 'not-recorded');
+  assert.deepEqual(combined.observations, []);
   // Two hooks per event: the P2-c role-injection pair, then the P2-d
   // bridge graft/session-stash pair — registration order is the wiring
   // contract, so names sort identically and duplicates are expected.
