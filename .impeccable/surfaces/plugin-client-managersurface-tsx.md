@@ -2,7 +2,7 @@
 version: 1
 slug: "plugin-client-managersurface-tsx"
 primary_target: "plugin/client/ManagerSurface.tsx"
-related_targets: ["plugin/client/cards/tool-failure-telemetry.tsx"]
+related_targets: ["plugin/client/overview-dashboard.tsx", "plugin/client/cards/tool-failure-telemetry.tsx"]
 ---
 
 # SLP Manager Overview
@@ -23,7 +23,7 @@ OWN-WORLD: Near-paper surfaces, ink-like foreground, a precise foundry-blue acce
 
 STORY: The operator reads the overall state, sees why confidence is limited, scans four primary facts, then chooses the single attention item or configuration section worth opening. Healthy runtime details remain available but subordinate.
 
-FIRST VIEWPORT: Preserve the Manager rail and target ContextBar. Lead with a large two-line health statement on the left and an Evidence weight explanation on the right. Follow with a four-cell metric rail, then a wide Needs attention list beside compact Configuration facts. Refresh remains the primary read action; section links are standard buttons or pressable rows.
+FIRST VIEWPORT: Preserve the Manager rail and target ContextBar. Use one compact summary with a 24px health statement (21px on compact layouts), an inline evidence badge and timestamp, and four facts in the same surface. Runtime and Binding open Maintenance directly. Put the full Needs attention list beside Configuration facts on desktop and stack them on compact layouts. Do not truncate runtime conflicts or saved configuration summaries. Refresh remains a read-only action; missing telemetry must never imply verified health or zero failures.
 
 FORM: Chosen challenger `variable-font-specimen`, translated to a standard cross-platform product shell. The signature move is typographic evidence weight: verified state is heavier and larger, while incomplete evidence stays explicitly labelled and structurally separated. Chosen sketch: `.impeccable/mocks/decision/variable-evidence.html`. List position 6; seed:1749d9e5592f330f.
 
