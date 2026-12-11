@@ -8,11 +8,23 @@ operator procedure. Installing or upgrading never enables transmission.
 
 ## Decision
 
+### Current wake ownership
+
+Paseo core owns heartbeat and completion notifications. SLP supervision is
+record-only: legacy `notify` routes execute as `shadow`; the observer never
+sends agent prompts or polls delivery recipients. This does not establish a
+core delivery path for supervision findings. Review findings in the Manager.
+Saved `notify` modes and recipients remain compatibility metadata; loading the
+card does not rewrite them. The UI offers no new notification mode or recipient.
+Historical notification-delivery sections below describe compatibility only,
+not active behavior. SLP policy must not arm parallel monitoring heartbeats or
+status schedules.
+
 Supervision is an **opt-in capability of the existing `paseo-slp` plugin**.
 The reference plugin and SLP target the same workflow: a Lead briefs a Peer,
 the Peer hands work back, and the Lead disposes of the obligation the
 handback raises. Supervision judges whether that communication was adequate
-and tells a Supervisor when it looks wrong.
+and records suspected issues for operator review.
 
 It stays optional and off by default. Configuring Jev only makes it
 available. Observation starts only when Jev is enabled with
@@ -24,8 +36,8 @@ on-demand `monitor`.
 
 The output is always a **suspected communication issue for review**. It is
 never artifact acceptance, a Lead verdict, authority, permission to alter an
-assignment, or an automatic Peer follow-up. `notify` only prompts the chosen
-Supervisor, who decides within its own assignment.
+assignment, or an automatic Peer follow-up. Legacy `notify` does not prompt a
+Supervisor.
 
 ## Ownership and data flow
 
@@ -38,8 +50,6 @@ flowchart LR
     Gate -->|bounded packet| Jev[Jev decision transport]
     Jev --> Judge[Strict parse + per-axis gates + findings]
     Judge --> Ring[Metadata ring for review]
-    Judge -->|notify| Deliver[Revalidate, reserve, send]
-    Deliver --> Sup[Verified Supervisor]
 ```
 
 | File | Responsibility |
@@ -80,8 +90,9 @@ The store is `<daemonHome>/slp-runtime/state/supervision.json`, schema 3:
 ```
 
 - **Modes.** `off` captures and sends nothing. `shadow` captures, sends the
-  packet to Jev and records findings. `notify` is shadow plus Supervisor
-  delivery. `notify` requires a Supervisor id (route or default).
+  packet to Jev and records findings. Legacy `notify` executes as `shadow`;
+  its saved schema still requires a Supervisor id (route or default), but
+  the observer does not deliver findings to that recipient.
 - **Resolution.** An explicit route decides alone — an explicit `off` keeps
   that Lead unobserved. Otherwise a **discovered** SLP Lead follows active
   defaults. A Lead is discovered only from a lifecycle record whose provider
@@ -418,7 +429,10 @@ re-assessments on changed packets — the former four assumed a single delayed
 assessment); 24 h case lifetime; 5 s single-shot HTTP; 15 s SDK waits.
 Exceeding a bound becomes unknown with a metadata diagnostic.
 
-## Notification delivery
+## Historical notification delivery (inactive)
+
+The following design is retained for compatibility and historical fixtures.
+It is not the current observer behavior; see Current wake ownership above.
 
 `notify` runs the same observer and evaluator as `shadow`, then a dispatch
 pass after each drain:
@@ -545,11 +559,4 @@ mutations); a host send receipt for devin.
 - Rubric 3 judges turn-scoped obligations, including acknowledgment-only turns,
   without keyword filtering. Earlier synthetic evals are diagnostics, not
   calibration or a substitute for a live follow-up on real turns.
-# Current wake ownership
-
-Paseo core owns heartbeat and completion notifications. SLP supervision is
-record-only: legacy `notify` routes execute as `shadow`; the observer never
-sends agent prompts or polls delivery recipients. The historical notification
-delivery design below is retained as compatibility context, not active behavior.
-SLP policy must not arm parallel monitoring heartbeats or status schedules.
 

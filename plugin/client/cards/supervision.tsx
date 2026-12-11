@@ -41,7 +41,6 @@ import {
   shortId,
   statusLine,
   summarizeObservations,
-  supervisorRows,
   toggleLead,
   translateError,
 } from "../supervision-form.ts";
@@ -303,9 +302,8 @@ function Disclosure({ colors }: { colors: Colors }) {
         fixed limit.
       </Text>
       <Text style={text}>
-        • Alerts: the Supervisor receives a short generated message quoting limited excerpts. Alerts wait while the
-        Supervisor is busy, but one that lands just as its turn starts interrupts that turn. A failed alert is marked
-        uncertain and never retried.
+        • Record only: findings never trigger an agent prompt from here. Paseo core owns heartbeats and completion
+        wakes; a Supervisor or Lead reviews findings from this card on their own schedule.
       </Text>
       <Text style={text}>
         • Coverage by agent family: Codex, Claude Code and Pi — the brief, the hand-back and the Lead's later messages.
@@ -352,7 +350,6 @@ export function SupervisionCard({ colors, compact, target, jev, supervision, nav
   const status = statusLine({ jev: readiness, capabilityOn, data, names });
   const summary = useMemo(() => summarizeObservations(data?.observations ?? null), [data]);
   const leads = leadRows(choices, form);
-  const supervisors = supervisorRows(choices, form);
   const disabled = !supervision.fresh || !target || supervision.busy || data === null;
   const migration = data?.migration ?? null;
   const gates = data?.gates ?? {};
@@ -508,41 +505,20 @@ export function SupervisionCard({ colors, compact, target, jev, supervision, nav
       </Section>
 
       <Section colors={colors} title="When an issue is found">
-        <ChipSelect<"shadow" | "notify">
-          colors={colors}
-          variant="choice"
-          value={form.mode}
-          options={[{ label: "Record only", value: "shadow" }, { label: "Record and alert a Supervisor", value: "notify" }]}
-          onChange={next => supervision.edit(current => ({ ...current, mode: next }))}
-          disabled={disabled}
-        />
-        {form.mode === "notify" ? (
-          supervisors.length === 0 ? (
-            <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
-              No SLP Supervisor is running. Start one, then press Refresh list.
-            </Text>
-          ) : (
-            supervisors.map(row => (
-              <View key={row.agentId} style={[styles.supervisionPickerRow, { borderTopColor: colors.border }]}>
-              <CheckRow
-                colors={colors}
-                checked={form.supervisor?.agentId === row.agentId}
-                title={row.title}
-                hint={row.detail}
-                disabled={disabled}
-                onToggle={next => supervision.edit(current => ({
-                  ...current,
-                  supervisor: next ? { agentId: row.agentId, workspaceId: row.workspaceId } : null,
-                }))}
-              />
-              </View>
-            ))
-          )
-        ) : (
-          <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
-            Findings appear below; nobody is messaged.
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
+          Record only. Paseo core owns heartbeats and completion wakes; this observer never sends agent prompts.
+          A Supervisor or Lead reviews findings from this card.
+        </Text>
+        {form.mode === "notify" || form.kept.some(route => route.mode === "notify") ? (
+          <Text style={[styles.mutedSmall, { color: colors.statusWarning }]}>
+            Legacy notify selection preserved from a saved configuration
+            {form.supervisor !== null ? ` (previously ${names(form.supervisor.agentId)})` : ""}. It no longer sends
+            agent prompts. Saved routing metadata is retained; selecting different Leads changes coverage only.
           </Text>
-        )}
+        ) : null}
+        <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>
+          Findings appear below; nobody is messaged.
+        </Text>
       </Section>
 
       <Collapse colors={colors} title="Advanced" open={advancedOpen} onToggle={setAdvancedOpen} appearance="inline">
@@ -556,8 +532,8 @@ export function SupervisionCard({ colors, compact, target, jev, supervision, nav
         />
         <Field
           colors={colors}
-          label="Wait before alerting (seconds)"
-          hint={`Brief and hand-back issues are alerted only after this wait, so the Lead can fix them first (0–${SUPERVISION_PENDING_DELAY_MAX_MS / 1000}).`}
+          label="Wait before checking again (seconds)"
+          hint={`A checkpoint for reassessing brief and hand-back findings, giving the Lead time to correct them (0–${SUPERVISION_PENDING_DELAY_MAX_MS / 1000}).`}
           value={form.delaySeconds}
           onChangeText={text => supervision.edit(current => ({ ...current, delaySeconds: text }))}
           disabled={disabled}
@@ -612,7 +588,7 @@ export function SupervisionCard({ colors, compact, target, jev, supervision, nav
             <Text style={[styles.profileSectionTitle, { color: colors.foreground }]}>Recent findings</Text>
             <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>Redacted evidence from this observer, including gaps that could not be assessed.</Text>
           </View>
-          <Badge colors={colors} label={form.mode === "notify" ? "Alerts enabled" : "Record only"} tone={form.mode === "notify" ? "managed" : "neutral"} />
+          <Badge colors={colors} label="Record only" tone="neutral" />
         </View>
         {data === null || (data.observations === null && data.gates === null) ? (
           <Text style={[styles.mutedSmall, { color: colors.foregroundMuted }]}>

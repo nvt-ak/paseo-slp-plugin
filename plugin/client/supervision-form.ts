@@ -133,9 +133,9 @@ export function configFromForm(form: SupervisionForm): { config: SupervisionConf
     return { error: `Confidence must be a number from ${SUPERVISION_CONFIDENCE_MIN} to ${SUPERVISION_CONFIDENCE_MAX}.` };
   }
   const delayMs = delayMsOf(form.delaySeconds);
-  if (delayMs === null) return { error: `Wait before alerting must be 0 to ${SUPERVISION_PENDING_DELAY_MAX_MS / 1000} seconds.` };
+  if (delayMs === null) return { error: `Reassessment delay must be 0 to ${SUPERVISION_PENDING_DELAY_MAX_MS / 1000} seconds.` };
   if (form.mode === "notify" && form.supervisor === null) {
-    return { error: "Choose the Supervisor who should receive alerts." };
+    return { error: "Legacy notify routing is missing its saved Supervisor. Reload the configuration." };
   }
   // Record only saves no recipient: a Supervisor the Human cannot see in
   // the card must never make a save fail (the picker keeps the draft
@@ -483,14 +483,12 @@ export function statusLine(input: {
   if (data === null) return { text: "On — loading settings…", tone: "neutral" };
   if (data.config === null) return { text: "Off — the settings file has a problem (see below).", tone: "bad" };
   const config = data.config;
-  const alerting = (mode: string, supervisorId: string | null) =>
-    mode === "notify" && supervisorId !== null ? `alerts go to ${names(supervisorId)}` : "findings are recorded only";
   const paused = Object.values(data.gates ?? {}).filter(reason => reason !== null).length;
   const pausedText = paused > 0 ? ` ${paused} Lead${paused === 1 ? " is" : "s are"} waiting or paused.` : "";
   if (config.defaults.mode !== "off") {
     const left = config.routes.filter(route => route.mode === "off").length;
     return {
-      text: `On — watching all SLP Leads${left > 0 ? ` except ${left}` : ""}; ${alerting(config.defaults.mode, config.defaults.supervisorAgentId)}.${pausedText}`,
+      text: `On — watching all SLP Leads${left > 0 ? ` except ${left}` : ""}; findings are recorded only.${pausedText}`,
       tone: paused > 0 ? "warn" : "good",
     };
   }
@@ -498,7 +496,7 @@ export function statusLine(input: {
   if (active.length === 0) return { text: "On, but no Leads are selected — nothing is being watched.", tone: "warn" };
   const first = active[0] as SupervisionRoute;
   return {
-    text: `On — watching ${active.length === 1 ? names(first.leadAgentId) : `${active.length} Leads`}; ${alerting(first.mode, first.supervisorAgentId)}.${pausedText}`,
+    text: `On — watching ${active.length === 1 ? names(first.leadAgentId) : `${active.length} Leads`}; findings are recorded only.${pausedText}`,
     tone: paused > 0 ? "warn" : "good",
   };
 }

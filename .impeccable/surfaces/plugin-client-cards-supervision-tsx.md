@@ -11,7 +11,7 @@ Mode: Operate
 
 Audience: A Human operator deciding which Lead–Peer work Jev monitors, how findings are handled, and whether recent evidence needs attention.
 
-Task: Understand monitoring readiness and consent, choose Lead coverage and response policy, select a Supervisor when alerts are enabled, tune advanced thresholds, save safely, then review findings and coverage gaps.
+Task: Understand monitoring readiness and consent, choose Lead coverage, verify record-only handling, tune advanced thresholds, save safely, then review findings and coverage gaps. Saved notify recipients are legacy metadata, not a delivery promise. Paseo core owns heartbeats and completion wakes; finding delivery through core is not established by this surface.
 
 Constraints: Preserve explicit consent and disclosure, Jev readiness gates, capability CAS, supervision-config CAS, migration restore, active-agent refresh, unverified identities, retry/error states, navigation to agents and technical details. Use React Native primitives and host theme colors. Wide uses a policy rail plus findings desk; compact stacks them while keeping consent and save semantics visible.
 

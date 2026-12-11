@@ -1,7 +1,7 @@
 // Bundle entry for the Supervision-card hook tests — esbuild stitches the
 // real hook against the RN/Paseo boundary stubs so node:test can drive it
 // through react-test-renderer.
-export { useSupervisionCard } from "../../plugin/client/cards/supervision.tsx";
+export { SupervisionCard, useSupervisionCard } from "../../plugin/client/cards/supervision.tsx";
 export { paseoState } from "./paseo-client-stub.mjs";
 export {
   formFromConfig,
