@@ -71,6 +71,66 @@ const resultFor = (home) => ({
   error: null,
 });
 
+const legacyConfig = () => ({
+  schemaVersion: 3,
+  confidenceThreshold: 0.9,
+  defaults: { mode: 'notify', supervisorAgentId: 'supervisor-legacy', supervisorWorkspaceId: 'ws-supervisor', pendingDelayMs: 1000 },
+  routes: [],
+});
+
+test('record-only card never offers alert delivery, including legacy and unavailable snapshots', async t => {
+  const mod = await loadBundle();
+  t.after(() => mod.cleanup());
+  const colors = Object.fromEntries(['foreground', 'foregroundMuted', 'statusDanger', 'statusWarning', 'statusSuccess',
+    'surface0', 'surface1', 'surface2', 'border', 'accent', 'accentForeground'].map(key => [key, '#123456']));
+  for (const compact of [false, true]) {
+    for (const state of ['legacy', 'shadow', 'off', 'loading', 'error']) {
+      const config = legacyConfig();
+      if (state === 'shadow') config.defaults.mode = 'shadow';
+      if (state === 'off') config.defaults.mode = 'off';
+      const data = state === 'loading' ? null : { ...resultFor('/home/a'), config };
+      const before = structuredClone(config);
+      let writes = 0;
+      const supervision = {
+        form: mod.formFromConfig(data?.config ?? null), data, fresh: state !== 'loading' && state !== 'error',
+        busy: false, dirty: false, saved: false, agents: [], agentsError: null,
+        readError: state === 'error' ? 'read failed' : null, cardError: null, unverified: [],
+        edit: () => { writes += 1; }, save: () => { writes += 1; }, restore: () => { writes += 1; },
+        reload: () => {}, refreshAgents: () => {},
+      };
+      let renderer;
+      await act(async () => {
+        renderer = create(React.createElement(mod.SupervisionCard, {
+          colors, compact, target: { hostId: 'host-1', daemonHome: '/home/a' }, supervision,
+          jev: { view: null, capabilityBusy: false, setSupervisionCapability: () => { writes += 1; }, retryLoad: () => {} },
+        }));
+      });
+      try {
+        await act(async () => {
+          for (const title of ['Advanced', 'What is sent and what it costs']) {
+            const section = renderer.root.findAll(node => node.props.title === title && typeof node.props.onToggle === 'function')[0];
+            section.props.onToggle(true);
+          }
+        });
+        const text = JSON.stringify(renderer.toJSON());
+        assert.doesNotMatch(text, /Alerts enabled|Record and alert a Supervisor|alerts go to|Wait before alerting|Supervisor receives a short generated message|Alerts are checked again/,
+          `${state}, compact=${compact}: no promise of inactive delivery`);
+        assert.match(text, /Record only/);
+        assert.match(text, /Paseo core/);
+        assert.match(text, /never sends agent prompts/);
+        if (state === 'legacy') {
+          assert.match(text, /Legacy notify/);
+          assert.match(text, /preserved/);
+        }
+        assert.deepEqual(config, before);
+        assert.equal(writes, 0, 'mounting and opening disclosures never mutates configuration');
+      } finally {
+        await act(async () => renderer.unmount());
+      }
+    }
+  }
+});
+
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });

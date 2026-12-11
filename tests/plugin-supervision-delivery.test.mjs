@@ -271,9 +271,9 @@ test('form: validation speaks plain English', () => {
   const bad = (patch, pattern) => assert.match(configFromForm({ ...base, ...patch }).error, pattern);
   bad({ confidenceThreshold: '0.4' }, /Confidence must be a number from 0.5 to 1/);
   bad({ confidenceThreshold: '' }, /Confidence/);
-  bad({ delaySeconds: '-1' }, /Wait before alerting/);
-  bad({ delaySeconds: '86401' }, /Wait before alerting/);
-  bad({ mode: 'notify' }, /Choose the Supervisor/);
+  bad({ delaySeconds: '-1' }, /Reassessment delay/);
+  bad({ delaySeconds: '86401' }, /Reassessment delay/);
+  bad({ mode: 'notify' }, /Legacy notify routing/);
   bad({ scope: 'selected', mode: 'notify', supervisor: { agentId: LEAD, workspaceId: 'w' }, selected: [{ agentId: LEAD, workspaceId: 'w' }] }, /cannot also be one of the watched Leads/);
 });
 
@@ -327,7 +327,7 @@ test('text: reasons, status line, findings summary and errors are plain English'
   assert.match(line(true, data({ schemaVersion: 3, confidenceThreshold: 0.9, defaults: DEF_OFF, routes: [rt()] }, { [LEAD]: 'lead-not-seen-yet' })),
     /^On — watching Build feature; findings are recorded only\. 1 Lead is waiting or paused\.$/);
   assert.match(line(true, data({ schemaVersion: 3, confidenceThreshold: 0.9, defaults: { ...DEF_OFF, mode: 'notify', supervisorAgentId: SUP }, routes: [rt({ mode: 'off' })] })),
-    /all SLP Leads except 1; alerts go to 3333/);
+    /all SLP Leads except 1; findings are recorded only/);
   const row = (over) => ({ fingerprint: 'f'.repeat(64), leadAgentId: LEAD, peerId: PEER, updatedAt: '2026-09-26T00:00:00Z', state: 'evaluated', reason: null, findings: [], delivery: null, ...over });
   const summary = summarizeObservations([
     row({ fingerprint: 'a', state: 'suspected_drift', findings: [{ axis: 'handling', status: 'open' }], delivery: { state: 'deferred', reason: 'recipient-running' } }),
@@ -389,13 +389,16 @@ test('controls: the bell follows notify recipients per workspace and disappears 
     'disable-supervision-notifications': () => { current = status([]); return current; },
   });
   const cleanup = contributeSupervisionControls(rig.client);
+  t.after(cleanup);
   await flush();
   assert.equal(rig.bells.length, 1);
   const bell = rig.bells[0];
   assert.equal(bell.contribution.workspaceId, 'wks_sup');
-  assert.equal(bell.contribution.button.icon, 'Bell');
+  assert.equal(bell.contribution.button.icon, 'Settings');
+  assert.equal(bell.contribution.button.title, 'SLP supervision settings');
   const menu = bell.contribution.button.behavior.items.filter(item => item.kind === 'item');
   assert.deepEqual(menu.map(item => item.id), ['settings', 'disable']);
+  assert.equal(menu.find(item => item.id === 'disable').title, 'Switch to record-only');
   // Disable from the bell → server writes notify→shadow → bell removed.
   await menu.find(item => item.id === 'disable').behavior.onPress();
   await flush();

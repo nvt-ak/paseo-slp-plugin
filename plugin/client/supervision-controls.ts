@@ -35,8 +35,8 @@ export function contributeSupervisionControls(client: PluginClientContext): () =
     id: "slp-supervision-recipient",
     workspaceId,
     button: {
-      title: "SLP Supervisor alerts",
-      icon: "Bell",
+      title: "SLP supervision settings",
+      icon: "Settings",
       behavior: {
         kind: "menu",
         items: [
@@ -46,7 +46,7 @@ export function contributeSupervisionControls(client: PluginClientContext): () =
           },
           { kind: "separator", id: "separator" },
           {
-            kind: "item", id: "disable", title: "Turn off alerts", icon: "BellOff",
+            kind: "item", id: "disable", title: "Switch to record-only", icon: "Settings",
             behavior: { kind: "action", onPress: disable },
           },
         ],

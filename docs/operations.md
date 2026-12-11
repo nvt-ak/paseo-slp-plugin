@@ -863,7 +863,7 @@ Supervision is a second opt-in capability, configured in the
 CAS). It is off by default — configuring Jev alone never enables
 observation. The card has one **Supervision** switch (the Jev
 `supervision` capability; turning it on shows what is sent and what it
-costs first), then two plain choices:
+costs first), then Lead coverage and read-only response information:
 
 - **Which Leads** — *All SLP Leads* (daemon defaults: every SLP Lead the
   plugin discovers, an exact `slp-<family>-lead` seen in a lifecycle event or
@@ -871,11 +871,12 @@ costs first), then two plain choices:
   (one explicit route per checked Lead; an explicit route always wins over
   defaults). Leads are picked by name from the app's agent list. Each
   Lead's room stays separate.
-- **When an issue is found** — *Record only* (`shadow`: assess and record) or
-  *Record and alert a Supervisor* (`notify`: also prompt the Supervisor you
-  pick from the list).
+- **When an issue is found** — *Record only*. Findings appear in the card;
+  the observer never sends agent prompts. Legacy `notify` and recipient
+  metadata are retained without enabling delivery. The card offers no new
+  notification mode or recipient.
 - **Advanced** — the daemon-wide confidence threshold (0.5–1, default 0.9)
-  and the wait before alerting.
+  and the reassessment checkpoint delay.
 
 If the plugin cannot look an agent up when you save (seen live on host
 0.9.1), the save still lands and the card says so; that Lead is watched
@@ -895,24 +896,16 @@ confirmed message the code offered; silence, acknowledgment or elapsed time
 never becomes a finding. Findings are independent per axis and immutable:
 a later message resolves a finding only when Jev links it as the specific
 correction. The pending delay is a checkpoint — brief/handback findings are
-delivered only after it, giving the Lead time to correct first.
+revisited after it, giving the Lead time to correct first.
 
 The detector judges communication only — it never infers authority,
 certifies artifacts, accepts work or mutates assignments, and a missing or
-unverifiable input keeps that axis `unknown`. In `notify` mode a code-generated
-alert ("Suspected communication issue — review required") with bounded,
-untrusted excerpts goes to the route's Supervisor (or the default
-recipient), at most once per finding and recipient. Before every send the
-Supervisor is refreshed (exact SLP Supervisor, not archived, active) and the
-route rechecked; a changed route cancels, never falls back. The attempt is
-recorded before the send (a corrupt or unreadable attempt history blocks
-delivery until repaired, never reset); a failure or timeout is reported
-`notification delivery uncertain` and never retried. A running Supervisor is
-not prompted — delivery waits until it is idle, but a prompt that lands as a
-turn starts interrupts that turn (the SDK exposes no queue option). A bell
-in the Supervisor's workspace offers **Open supervision settings** and
-**Turn off alerts** (notify → shadow) through the same server-side CAS
-writer.
+unverifiable input keeps that axis `unknown`. Paseo core owns heartbeats and
+completion wakes; this is not evidence that core delivers supervision findings.
+A Lead, Supervisor or Human reviews findings in the Manager. A settings shortcut
+in a legacy recipient's workspace offers **Open supervision settings** and
+**Switch to record-only** (saved notify → shadow) through the same server-side
+CAS writer. Opening or refreshing that shortcut does not write configuration.
 
 External data and cost: shadow and notify send the brief, handback, the
 Lead's confirmed post-handback messages to this Peer, to its other direct
