@@ -637,7 +637,7 @@ test('launchers: legacy4 manifest bytes verify unchanged; mixed, partial and unk
   await assert.rejects(f.launchers.publish({ daemonHome: f.home, stableRoot: f.stableRoot, operationId: 'bad-legacy-publish', candidate: { sha256: f.sha, runtimePath: f.candidate }, node: f.node, binaries }), /missing a binaries.opencode resolution/);
 });
 
-test('launchers: publish writes manifest + catalog + 21 quoted launchers, verify round-trips', async t => {
+test('launchers: publish leaves model runtime policy to Paseo and verifies round-trips', async t => {
   const f = await fixtureRuntime(t);
   assert.equal(basename(f.set.directory), f.set.launchSetSha256);
   assert.equal(f.set.launchManifestSha256, f.set.launchSetSha256);
@@ -649,31 +649,10 @@ test('launchers: publish writes manifest + catalog + 21 quoted launchers, verify
   assert.deepEqual(manifest.families.sort(), [...FAMILIES].sort());
   assert.deepEqual(manifest.launcherFamilies.sort(), [...FAMILIES].sort());
   assert.deepEqual(manifest.gateFamilies.sort(), ['antigravity', 'claude', 'codex', 'omniroute', 'pi']);
-  const catalogBytes = readFileSync(join(f.set.directory, 'omniroute-models.json'));
-  const catalog = JSON.parse(catalogBytes);
-  assert.deepEqual(manifest.codexAliasCatalog, {
-    file: 'omniroute-models.json',
-    sha256: createHash('sha256').update(catalogBytes).digest('hex'),
-    catalogBytes: catalogBytes.byteLength,
-    modelCount: 3,
-    instructionsBytesPerModel: Buffer.byteLength(catalog.models[0].model_messages.instructions_template),
-    totalInstructionsBytes: Buffer.byteLength(catalog.models[0].model_messages.instructions_template) * 3,
-    automaticSkillsInstructions: false,
-  });
-  assert.deepEqual(catalog.models.map(model => model.slug), ['room-supervisor', 'room-lead', 'room-peer']);
-  for (const model of catalog.models) {
-    assert.equal(model.context_window, 200_000);
-    assert.equal(model.max_context_window, 200_000);
-    assert.equal(model.shell_type, 'unified_exec');
-    assert.equal(model.visibility, 'none');
-    assert.ok(Buffer.byteLength(model.model_messages.instructions_template) <= 2_048);
-    assert.match(model.model_messages.instructions_template, /Follow system, developer, user, and scoped AGENTS\.md instructions/);
-    assert.equal(model.include_skills_usage_instructions, false);
-    assert.equal(model.include_plugin_usage_instructions, false);
-    assert.equal(model.include_apps_usage_instructions, false);
-  }
+  assert.equal(manifest.codexAliasCatalog, undefined);
+  assert.equal(existsSync(join(f.set.directory, 'omniroute-models.json')), false);
   const names = readdirSync(f.set.directory).sort();
-  assert.equal(names.length, 23);
+  assert.equal(names.length, 22);
   assert.deepEqual(
     f.set.files.map(file => basename(file.path)).sort(),
     FAMILIES.flatMap(family => ROLES.map(role => `slp-${family}-${role}`)).sort(),
@@ -709,10 +688,6 @@ test('launchers: publish writes manifest + catalog + 21 quoted launchers, verify
       '#!/bin/sh\n' +
       'unset NODE_OPTIONS\n' +
       `export SLP_FAMILY_BIN=${sq(f.binaries[family].path)}\n` +
-      (family === 'omniroute'
-        ? `export SLP_CODEX_MODEL_CATALOG_JSON=${sq(join(f.set.directory, 'omniroute-models.json'))}\n` +
-          `export SLP_CODEX_MODEL_ALIAS='room-lead'\n`
-        : '') +
       `exec ${sq(f.node.path)} ${sq(join(f.candidate, 'bin', 'slp-gate.mjs'))} "$@"\n`;
     assert.equal(gate, gateExpected, `gate launcher for ${family}`);
   }
@@ -720,11 +695,13 @@ test('launchers: publish writes manifest + catalog + 21 quoted launchers, verify
 
 test('launchers: a new catalog generation verifies the immutable historical catalog and publishes a new set', async t => {
   const f = await fixtureRuntime(t);
-  const currentCatalog = JSON.parse(readFileSync(join(f.set.directory, 'omniroute-models.json'), 'utf8'));
-  for (const model of currentCatalog.models) {
-    model.context_window = 8192;
-    model.max_context_window = 8192;
-  }
+  const currentCatalog = { models: ['supervisor', 'lead', 'peer'].map(role => ({
+    slug: `room-${role}`,
+    model_messages: { instructions_template: 'historical instructions' },
+    include_skills_usage_instructions: false,
+    context_window: 8192,
+    max_context_window: 8192,
+  })) };
   const legacyCatalog = Buffer.from(JSON.stringify(currentCatalog, null, 2) + '\n', 'utf8');
   const legacyBuilder = createLauncherBuilder({ codexAliasCatalogBytes: () => legacyCatalog });
   const request = {
@@ -1041,14 +1018,7 @@ test('gate launcher: env-free argv0 --version reaches the real family binary; gr
     assert.equal(capability.status, 0, `${family} non-session launch passes through: ${capability.stderr}`);
     assert.deepEqual(
       readArgv(join(f.dir, `${family}.argv`)),
-      family === 'omniroute'
-        ? [
-            '-m', 'room-peer',
-            '-c', `model_catalog_json=${JSON.stringify(join(f.set.directory, 'omniroute-models.json'))}`,
-            '-c', 'skills.include_instructions=false',
-            'chat',
-          ]
-        : ['chat'],
+      ['chat'],
       `${family} receives only its intended launcher configuration`,
     );
     assert.equal(readEnv(join(f.dir, `${family}.env`)).SLP_CODEX_MODEL_CATALOG_JSON, '<unset>');

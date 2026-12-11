@@ -89,10 +89,9 @@ function configuredArgs(args) {
     fail('SLP_CODEX_MODEL_ALIAS is not a managed OmniRoute alias');
     return null;
   }
-  // The host can contribute an unbounded, user-specific set of local and
-  // remote plugin skills. Managed role policy and explicit task/path skill
-  // references remain available; only Codex's automatic all-skills catalog is
-  // omitted for these aliases before the first turn consumes context.
+  // Backward compatibility for immutable launch sets published before model
+  // runtime policy returned to Paseo/Codex ownership. Current launch sets do
+  // not set these environment variables or inject a model catalog.
   return [
     '-m', alias,
     '-c', `model_catalog_json=${JSON.stringify(catalog)}`,

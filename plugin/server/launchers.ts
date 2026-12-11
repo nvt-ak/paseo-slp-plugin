@@ -42,7 +42,6 @@ import { OperationConflict } from "../shared/contracts.ts";
 import { DESK_BRIDGE_PROTOCOL } from "../shared/enforcement.ts";
 import {
   CODEX_ALIAS_CATALOG_FILE,
-  codexAliasCatalogBytes,
   codexAliasCatalogDiagnostics,
 } from "./codex-alias-catalog.ts";
 import type {
@@ -135,8 +134,19 @@ export function launcherName(family: FamilyName, role: Role): string {
   return `slp-${family}-${role}`;
 }
 
-function buildManifest(request: LaunchSetRequest, aliasCatalogBytes: Buffer): LaunchManifest {
-  const aliasDiagnostics = codexAliasCatalogDiagnostics(aliasCatalogBytes);
+function buildManifest(request: LaunchSetRequest, aliasCatalogBytes?: Buffer): LaunchManifest {
+  const codexAliasCatalog = aliasCatalogBytes === undefined ? undefined : (() => {
+    const diagnostics = codexAliasCatalogDiagnostics(aliasCatalogBytes);
+    return {
+      file: CODEX_ALIAS_CATALOG_FILE,
+      sha256: sha256(aliasCatalogBytes),
+      catalogBytes: diagnostics.catalogBytes,
+      modelCount: diagnostics.modelCount,
+      instructionsBytesPerModel: diagnostics.instructionsBytesPerModel,
+      totalInstructionsBytes: diagnostics.totalInstructionsBytes,
+      automaticSkillsInstructions: diagnostics.automaticSkillsInstructions,
+    };
+  })();
   const binaries = {} as Record<FamilyName, BinaryResolution>;
   for (const family of FAMILIES) {
     const entry = request.binaries[family];
@@ -163,15 +173,7 @@ function buildManifest(request: LaunchSetRequest, aliasCatalogBytes: Buffer): La
     roles: [...ROLES],
     launcherFamilies: [...FAMILIES],
     gateFamilies: [...GATE_FAMILIES],
-    codexAliasCatalog: {
-      file: CODEX_ALIAS_CATALOG_FILE,
-      sha256: sha256(aliasCatalogBytes),
-      catalogBytes: aliasDiagnostics.catalogBytes,
-      modelCount: aliasDiagnostics.modelCount,
-      instructionsBytesPerModel: aliasDiagnostics.instructionsBytesPerModel,
-      totalInstructionsBytes: aliasDiagnostics.totalInstructionsBytes,
-      automaticSkillsInstructions: aliasDiagnostics.automaticSkillsInstructions,
-    },
+    ...(codexAliasCatalog === undefined ? {} : { codexAliasCatalog }),
   };
   // P2-d — the bridge pin is recorded at publish, inside the manifest the
   // binding's launchManifestSha256 already commits to (P2-b amend seam:
@@ -522,10 +524,11 @@ async function ensurePrivateDirectory(directory: string, what: string): Promise<
 
 export function createLauncherBuilder(deps: {
   platform?: string;
+  /** Backward-compatibility seam for reproducing historical launch sets. */
   codexAliasCatalogBytes?: () => Buffer;
 } = {}): LauncherBuilder {
   const platform = deps.platform ?? process.platform;
-  const currentAliasCatalogBytes = deps.codexAliasCatalogBytes ?? codexAliasCatalogBytes;
+  const historicalAliasCatalogBytes = deps.codexAliasCatalogBytes;
   const unsupported = (): never => {
     throw new OperationConflict(
       "UNSUPPORTED_PLATFORM",
@@ -662,7 +665,7 @@ export function createLauncherBuilder(deps: {
     async publish(request: LaunchSetRequest): Promise<LaunchSet> {
       if (platform === "win32") unsupported();
       validateRequest(request);
-      const aliasCatalogBytes = currentAliasCatalogBytes();
+      const aliasCatalogBytes = historicalAliasCatalogBytes?.();
       const manifest = buildManifest(request, aliasCatalogBytes);
       const digest = sha256(manifestBytes(manifest));
       const directory = join(request.stableRoot, "launchers", digest);
